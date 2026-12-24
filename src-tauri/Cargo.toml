@@ -1,0 +1,29 @@
+[package]
+name = "apk-installer-rs"
+version = "0.1.0"
+description = "APK Installer for Windows — Rust rewrite"
+authors = ["Sohoa"]
+license = "GPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util"] }
+tokio-util = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "json"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+base64 = "0.22"
+dirs = "5"
+if-addrs = "0.13"
+rfd = "0.15"
+apk-core = { path = "../crates/apk-core" }
+
+[features]
+# this feature is used for production builds or when a dev server is not specified
+custom-protocol = ["tauri/custom-protocol"]

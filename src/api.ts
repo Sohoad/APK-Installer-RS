@@ -16,6 +16,8 @@ export const api = {
   getSnapshot: () => invoke<Snapshot>("get_snapshot"),
   getConfig: () => invoke<AppConfig>("get_config"),
   getCurrentApk: () => invoke<ApkInfo | null>("get_current_apk"),
+  getLaunchMode: () => invoke<boolean>("get_launch_mode"),
+  setWindowMode: (compact: boolean) => invoke<void>("set_window_mode", { compact }),
   refreshDevices: () => invoke<Snapshot>("refresh_devices"),
   updatePreferences: (patch: {
     theme?: Theme;

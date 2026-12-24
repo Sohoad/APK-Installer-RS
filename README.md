@@ -1,12 +1,13 @@
 # APK 安装器 · Rust 复刻版
 
-> [Paving-Base/APK-Installer](https://github.com/Paving-Base/APK-Installer) 的 Rust 重写版本（v0.2.0）。
+> [Paving-Base/APK-Installer](https://github.com/Paving-Base/APK-Installer) 的 Rust 重写版本（v0.3.0）。
 > Windows 桌面应用 · Tauri v2 + React + 纯 Rust APK 解析与安装后端。
 
 把 `.apk` / `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。界面沿用原版的 Fluent / WinUI 风格，核心全部重写为 Rust，并按需求取舍：
 
 - **不含 Windows Subsystem for Android（WSA）相关功能**：不启动 WSA、不引导安装 WSA、不强制只连接 WSA。
 - **APK 可直接用本应用打开**：注册为 `.apk / .apks / .xapk / .apkm` 的打开方式（"打开方式"列表可选「APK 安装器」）；NSIS 安装包自动注册，便携版在设置里一键关联；应用已运行时再次打开 APK 会复用现有窗口直接加载。
+- **双击 APK 打开默认是简约小窗**：通过文件关联 / 命令行 / 再次双击 APK 打开时，窗口以 480×600 的简约安装小窗显示（应用图标、名称、版本、模块徽标、设备版本比对、安装按钮与实时进度），右上角有「展开完整窗口」按钮一键切到完整应用界面；完整窗口安装页也有「小窗」按钮切回。切换窗口模式时安装任务、进度与日志状态保持不变。正常启动应用（不带 APK 参数）仍是完整窗口。
 - **安装界面简约**：只保留图标、应用名、包名、版本（versionName + versionCode）、大小与 minSdk；权限、特性、ABI、分包、Xposed 作用域等全部收进「详情」。
 - **安装前与当前设备比对**：读取设备上该包的安装状态与版本，区分「未安装 / 可更新 / 版本相同 / 设备版本更高（将降级）」；显示已装版本名、versionCode 与差值；降级安装自动追加 `adb -d`。
 - **识别 Xposed / LSPosed 模块**：解析 `xposedmodule`、`xposeddescription`、`xposedminversion`、`xposedscope`（含 `@array` 资源作用域）与 `assets/xposed_init`；兼容旧版仅 `xposed_init` 的模块；界面显示模块徽标与摘要，详情里列出作用域包名与初始化入口类。
@@ -20,6 +21,14 @@
 ## 📸 截图
 
 由测试脚本通过 WebView2 DevTools 协议从应用窗口抓取（截图见 [docs/screenshots](docs/screenshots)）：
+
+**双击 APK 打开的简约小窗（默认）——安装前与安装中**
+
+![简约小窗](docs/screenshots/compact-window.png)
+
+![小窗内的安装进度](docs/screenshots/compact-progress.png)
+
+> 小窗截图使用假 adb（`Fake_Phone`）验证；480×600 逻辑像素，在 2× 缩放下截图为 960×1200。
 
 **安装页（简约信息 + 设备版本比对 + Xposed 模块徽标）**
 
@@ -44,6 +53,19 @@
 ---
 
 ## ✨ 功能
+
+### 小窗（简约安装窗口）与完整窗口
+- **何时进入小窗**：首次启动带 APK 文件参数（资源管理器双击 / 右键「打开方式」/ 文件关联 / 命令行 `apk-installer-rs.exe <apk>`），或应用已在运行时收到第二个实例转发的 APK 路径。后端立即把主窗口调整为 `480×600`（最小 `440×520`）并居中；前端 `get_launch_mode()` 判断首次启动参数，直接渲染小窗界面，避免完整界面闪一下；第二实例则先发 `compact-requested`，解析完成后再发 `apk-external-open` 切换到新包。
+- **小窗内容**（只保留安装必需信息）：
+  - 顶栏：应用图标 + 「APK 安装器 · 简约安装」+ 右侧 **「展开完整窗口」** 按钮；
+  - 应用摘要：图标、应用名、Xposed/旧版模块或分包徽标、包名、`v版本名（versionCode） · 大小 · minSdk`；若为 Xposed 模块显示一行模块描述与作用域数量；
+  - 三行对照：当前设备（型号 · 无线/USB · Android · API · 在线状态）、本安装包版本、设备已装版本与比较结果徽标；下方结论条显示安装/升级/同版本/降级/不兼容/无法读取等原因；
+  - 主按钮：安装 / 更新 / 重新安装 / 降级安装 / 等待设备 / 设备版本不兼容；安装中变为「取消安装」，成功后出现「启动应用」；
+  - 安装中显示实时进度条、百分比与已传输/总大小，取消/失败/成功状态与完整窗口一致；成功显示「已安装到 …」提示；
+  - 底部提示「双击 APK 打开时使用简约小窗」+「查看权限、模块详情与日志」链接（同样触发展开）。
+- **展开 / 收起**：小窗点「展开完整窗口」（顶栏或底部链接）→ 调后端 `set_window_mode(false)`：窗口恢复为 `1120×740`（最小 `920×620`）、居中并置前，显示完整界面（侧边栏、详情、权限、日志、设备管理、设置等）；完整窗口安装页右上角「小窗」按钮 → `set_window_mode(true)` 切回小窗。两种模式共用同一个 `InstallPage` 组件实例，仅布局分支不同，所以**切换不会丢失正在进行的安装、进度、日志或已解析的安装包**。
+- 小窗内容恰好占满 480×600（实测初始/安装中/成功三种状态 `scrollHeight == clientHeight == 600`）；若用户把窗口缩小到最小尺寸，小窗内容区可纵向滚动。
+- 正常启动（开始菜单 / 桌面快捷方式 / 无 APK 参数）默认仍是完整窗口。
 
 ### 安装
 - 入口：选择文件、拖拽到窗口、命令行 / 文件关联 `apk-installer-rs.exe <file>`、URL 下载后解析。
@@ -118,10 +140,10 @@
 
 ## 🚀 快速开始
 
-### 使用发行包（v0.2.0）
+### 使用发行包（v0.3.0）
 1. 在 [Releases](https://github.com/Sohoad/APK-Installer-RS/releases/latest) 下载：
-   - **便携版** `APK-Installer-RS-v0.2.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
-   - **NSIS 安装包** `APK.Installer.RS_0.2.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
+   - **便携版** `APK-Installer-RS-v0.3.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
+   - **NSIS 安装包** `APK.Installer.RS_0.3.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
    - 校验值见 `SHA256SUMS.txt`（GitHub 会把上传文件名中的空格换成点）。
 2. 需要 **WebView2 Runtime**（Windows 11 自带；Windows 10 一般已随 Edge 安装）。
 3. 需要 **Android platform-tools（adb）**：应用自动探测；找不到时在「设置 → ADB 工具」下载或手动选择 `adb.exe`。
@@ -149,7 +171,7 @@ cargo build --release --features custom-protocol
 
 # 安装包（含文件关联 hooks，需 NSIS，由 Tauri CLI 自动准备）：
 npx tauri build --bundles nsis
-# 产物：target\release\bundle\nsis\APK Installer RS_0.2.0_x64-setup.exe
+# 产物：target\release\bundle\nsis\APK Installer RS_0.3.0_x64-setup.exe
 ```
 
 开发模式：`npm run dev`（终端 A，Vite :1420）+ `npm run tauri dev`（终端 B）。若 1420 端口被系统保留（`EACCES`），同步修改 `vite.config.ts` 的 `server.port` 与 `src-tauri/tauri.conf.json` 的 `build.devUrl`。
@@ -170,7 +192,7 @@ apk-installer-rs/
 │  ├─ nsis/hooks.nsh              # 安装/卸载时注册、清理用户级文件关联
 │  ├─ capabilities/default.json
 │  └─ src/
-│     ├─ main.rs                  # 入口、单实例转发、命令行/文件关联打开 APK、命令注册
+│     ├─ main.rs                  # 入口、单实例转发、文件/命令行打开、小窗↔完整窗口尺寸切换、命令注册
 │     ├─ config.rs                # AppConfig / SavedDevice（%APPDATA%）
 │     ├─ adb.rs                   # adb 封装：devices/mdns/connect/pair/install/installed_package(Result)
 │     ├─ suggest.rs               # IP 候选与推测 + 单测、ARP/网卡采集
@@ -181,7 +203,7 @@ apk-installer-rs/
 │     └─ logger.rs
 ├─ src/                           # React + TypeScript
 │  ├─ App.tsx                     # 外壳、事件订阅、主题、拖拽、Toast、apk-inspected 跳安装页
-│  ├─ pages/InstallPage.tsx       # 简约信息卡、版本比对、Xposed 徽标、安装进度/日志/详情
+│  ├─ pages/InstallPage.tsx       # 完整窗口安装页 + 简约小窗视图（共用安装状态）、版本比对、Xposed、进度
 │  ├─ pages/DevicesPage.tsx       # 设备、无线记录、mDNS
 │  ├─ pages/SettingsPage.tsx      # 外观、行为、设备、文件关联、ADB、关于
 │  ├─ components/…                # Icon、Switch、Modal、SuggestInput、EndpointFields、AddDeviceModal、RecordCard
@@ -222,12 +244,21 @@ apk-installer-rs/
 - 有任一信号即返回 `xposed` 对象；普通应用返回 `null`。
 
 ### Tauri 命令（v0.2 新增以 ★ 标注）
-`get_snapshot`、`get_config`、`get_current_apk`、`refresh_devices`、`update_preferences`、`set_last_device`、`set_adb_path`、`download_platform_tools`、`app_meta`、`suggest_ip`、`pick_apk_file`、`pick_adb_file`、`inspect_apk`、`download_apk`、`get_installed_package`（读取失败返回错误）、`install_apk`（流式进度/取消/降级）、`cancel_install`、`launch_app`、`pair_device`、`update_record`、`set_record_auto`、`delete_record`、`record_connect`、`record_disconnect`、`connect_manual`、`remember_device`、`open_logs_folder`、`open_config_folder`、`open_url`、`reveal_apk_folder`、`quit_app`、★`get_file_association`、★`register_file_association`、★`unregister_file_association`。
+`get_snapshot`、`get_config`、`get_current_apk`、`refresh_devices`、`update_preferences`、`set_last_device`、`set_adb_path`、`download_platform_tools`、`app_meta`、`suggest_ip`、`pick_apk_file`、`pick_adb_file`、`inspect_apk`、`download_apk`、`get_installed_package`（读取失败返回错误）、`install_apk`（流式进度/取消/降级）、`cancel_install`、`launch_app`、`pair_device`、`update_record`、`set_record_auto`、`delete_record`、`record_connect`、`record_disconnect`、`connect_manual`、`remember_device`、`open_logs_folder`、`open_config_folder`、`open_url`、`reveal_apk_folder`、`quit_app`、★`get_file_association`、★`register_file_association`、★`unregister_file_association`、★`get_launch_mode`、★`set_window_mode`。
+
+窗口相关事件：`compact-requested`（第二实例 / 打开请求，前端立即切小窗）、`apk-external-open { ApkInfo }`（CLI/文件关联/第二实例解析完成，前端载入新包并切小窗）；应用内选择/拖拽/URL 下载只发 `apk-inspected`，不会强制把小窗打开（正常完整窗口内选择文件保持完整窗口）。
 
 ---
 
-## 🧪 测试与验证（v0.2.0）
+## 🧪 测试与验证（v0.3.0）
 
+- **小窗 / 完整窗口（v0.3，debug 构建，WebView2 CDP 实测）**：
+  - 带 F-Droid.apk 参数首次启动：`innerWidth×innerHeight = 480×600`，`.compact-shell` 存在，侧边栏 `display:none`，顶栏「展开完整窗口」，应用名 F-Droid，三行对照（Fake_Phone · 未安装），主按钮「安装」。
+  - 点「展开完整窗口」→ `1120×740`，小窗消失、侧边栏 `display:flex`、完整安装页显示 F-Droid；点完整页「小窗」→ 回到 `480×600`、`.compact-shell` 重新显示，应用仍为 F-Droid（无重新解析）。
+  - 不带参数正常启动 → `1120×740` 完整窗口、非 compact。
+  - 完整窗口运行中，从命令行启动第二实例并传入 F-Droid.apk → 第二进程退出，现有窗口自动变为 `480×600` 小窗并显示 F-Droid；再以第二实例传入 NormalDemo.apk → 仍为 `480×600` 小窗，内容切到「普通演示应用 v2.1.0 (7)」。
+  - 小窗内安装 F-Droid（假 adb 慢速写入 12ms/块）：实测 `scrollHeight = clientHeight = 600`（无溢出）；进度 `40% · 正在传输安装数据… 5.8 MB / 12.2 MB` → `68% · 9.8 MB / 12.2 MB` → `100% · 成功`；按钮「取消安装」→ 成功后「安装」「启动应用」；成功状态同样无滚动溢出。截图 `compact-window.png`、`compact-progress.png`。
+  - 安装中切换窗口：小窗 12% → 点「展开完整窗口」→ 完整窗口 23%（正在传输 3.3 MB / 12.2 MB，标题「正在安装 F-Droid」，取消安装可用）→ 点「小窗」→ 小窗 34%（4.9 MB / 12.2 MB，取消安装）→ 点取消 → 小窗显示「已取消 / 已取消安装」、按钮恢复「安装」，日志 `abandon install session 1001: ok=true Success`。证明窗口切换不丢安装状态。
 - **单元测试**：`cargo test -p apk-installer-rs suggest::tests` → 8/8 通过。
 - **APK 解析回归**：F-Droid 2.0.3（12,774,751 bytes）解析：F-Droid / org.fdroid.fdroid / 2.0.3 (2000053) / minSdk 24 / targetSdk 37 / 4 个 ABI / 31 项权限 / 图标 8.3 KB data URL / `xposed: none` —— 与 `aapt dump badging` 一致。
 - **Xposed 检测（aapt 构造的三份测试 APK）**：

@@ -15,6 +15,22 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M4 19h16" />
     </>
   ),
+  expand: (
+    <>
+      <path d="M15 3h6v6" />
+      <path d="M9 21H3v-6" />
+      <path d="M21 3l-7 7" />
+      <path d="M3 21l7-7" />
+    </>
+  ),
+  collapse: (
+    <>
+      <path d="M4 14h6v6" />
+      <path d="M20 10h-6V4" />
+      <path d="M14 10l7-7" />
+      <path d="M3 21l7-7" />
+    </>
+  ),
   phone: (
     <>
       <rect x="6" y="2.5" width="12" height="19" rx="2.5" />

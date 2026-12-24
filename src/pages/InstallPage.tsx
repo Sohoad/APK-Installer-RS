@@ -27,6 +27,10 @@ interface Props {
   droppedFile: { path: string; nonce: number } | null;
   refreshSnapshot: () => Promise<Snapshot>;
   refreshConfig: () => Promise<void>;
+  /** Compact mini-installer layout (default when opened by double-clicking an APK). */
+  compact?: boolean;
+  /** Switch between compact (true) and full (false) window layout. */
+  onSetCompact?: (compact: boolean) => void;
 }
 
 type InstallUiStatus = "idle" | "installing" | "success" | "error" | "cancelled";
@@ -58,6 +62,8 @@ export function InstallPage({
   droppedFile,
   refreshSnapshot,
   refreshConfig,
+  compact = false,
+  onSetCompact,
 }: Props) {
   const [loadingApk, setLoadingApk] = useState(false);
   const [apkError, setApkError] = useState<string | null>(null);
@@ -517,6 +523,244 @@ export function InstallPage({
           ? "已取消"
           : "";
 
+  // ── Compact "mini installer" window (default for double-clicked APKs) ──
+  if (compact) {
+    const compactVerdict = (() => {
+      if (!apk) return "";
+      if (!selectedDevice) return "请连接设备，或展开完整窗口管理设备";
+      if (blocked && selectedDevice.sdk != null)
+        return `设备 API ${selectedDevice.sdk} 低于 minSdk ${apk.minSdk}，无法安装`;
+      if (checkingInstalled) return "正在读取设备上的安装状态与版本…";
+      if (installedError) return `无法读取安装状态：${installedError}`;
+      if (!installed) return `将全新安装 v${apk.versionName}（${apk.versionCode}）到 ${deviceName}`;
+      const have = installed.versionName ? `v${installed.versionName}` : "未知版本名";
+      if (relation === "outdated")
+        return `${have}（${installed.versionCode}）→ v${apk.versionName}（${apk.versionCode}），保留数据升级`;
+      if (relation === "same") return `版本一致（${installed.versionCode}），将覆盖安装并保留数据`;
+      return `设备 ${have}（${installed.versionCode}）更高，将用 adb -d 降级覆盖并保留数据`;
+    })();
+
+    return (
+      <div className="compact-shell">
+        <header className="compact-head">
+          <div className="compact-brand">
+            <img src="/logo.png" alt="" draggable={false} />
+            <span className="compact-brand-name">APK 安装器</span>
+            <span className="compact-badge">简约安装</span>
+          </div>
+          <button
+            className="btn sm primary-soft compact-expand"
+            onClick={() => onSetCompact?.(false)}
+            title="切换为完整窗口：查看详情、权限、日志，以及设备与设置"
+          >
+            <Icon name="expand" size={15} />
+            展开完整窗口
+          </button>
+        </header>
+
+        {apkError ? (
+          <div className="banner err compact-banner">
+            <Icon name="alert" size={16} />
+            <div className="banner-text">
+              <strong>无法打开安装包</strong>
+              <span>{apkError}</span>
+            </div>
+            <button className="icon-btn" onClick={() => setApkError(null)} aria-label="关闭提示">
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        ) : null}
+
+        {loadingApk || (!apk && !apkError) ? (
+          <div className="compact-state">
+            <div className="big-spinner" />
+            <div>
+              <div className="compact-state-title">正在解析安装包…</div>
+              <div className="compact-state-sub">读取 AndroidManifest 与资源表</div>
+            </div>
+          </div>
+        ) : !apk ? (
+          <div className="compact-state column">
+            <Icon name="package" size={36} strokeWidth={1.5} />
+            <div className="compact-state-title">还没有打开安装包</div>
+            <div className="compact-state-sub">选择一个 APK，或展开完整窗口使用拖拽 / 下载安装。</div>
+            <div className="compact-empty-actions">
+              <button className="btn primary" onClick={pickFile}>
+                <Icon name="folder" size={15} /> 选择应用
+              </button>
+              <button className="btn" onClick={() => onSetCompact?.(false)}>
+                <Icon name="expand" size={15} /> 展开完整窗口
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="compact-body">
+            <div className="compact-app">
+              <div className="compact-icon">
+                {apk.iconDataUrl ? (
+                  <img src={apk.iconDataUrl} alt={`${apk.appName} 图标`} />
+                ) : (
+                  <span>{(apk.appName || "A").slice(0, 1).toUpperCase()}</span>
+                )}
+              </div>
+              <div className="compact-app-info">
+                <div className="compact-name-row">
+                  <span className="compact-name" title={apk.appName}>
+                    {apk.appName}
+                  </span>
+                  {apk.xposed ? (
+                    <span className="tag module compact-tag-pill">
+                      <Icon name="sparkles" size={11} />
+                      {apk.xposed.kind === "legacy" ? "旧版 Xposed" : "Xposed 模块"}
+                    </span>
+                  ) : null}
+                  {apk.isBundle ? <span className="tag accent compact-tag-pill">分包 · {apk.splits.length + 1}</span> : null}
+                </div>
+                <div className="compact-pkg" title={apk.packageName}>
+                  {apk.packageName}
+                </div>
+                <div className="compact-ver">
+                  v{apk.versionName} <em>（versionCode {apk.versionCode}）</em> · {formatBytes(apk.packageSize)} · minSdk{" "}
+                  {apk.minSdk}
+                </div>
+              </div>
+            </div>
+
+            {apk.xposed ? (
+              <div className="module-brief compact-module-brief">
+                <Icon name="sparkles" size={12} />
+                <span>
+                  {apk.xposed.kind === "legacy" ? "旧版 Xposed 模块（assets/xposed_init）" : "Xposed / LSPosed 兼容模块"}
+                  {apk.xposed.description ? ` · ${apk.xposed.description}` : ""}
+                  {apk.xposed.scope.length > 0 ? ` · 作用域 ${apk.xposed.scope.length} 个应用` : ""}
+                </span>
+              </div>
+            ) : null}
+
+            <div className="compact-compare">
+              <div className="compact-row">
+                <span className="ck">当前设备</span>
+                <span className="cv">
+                  {selectedDevice ? (
+                    <>
+                      <strong>{deviceName}</strong>
+                      <span className="muted">
+                        {" "}
+                        · {selectedDevice.wireless ? "无线" : "USB"}
+                        {selectedDevice.androidVersion ? ` · Android ${selectedDevice.androidVersion}` : ""}
+                        {selectedDevice.sdk ? ` · API ${selectedDevice.sdk}` : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="muted">未连接设备</span>
+                  )}
+                </span>
+                <span className={`compact-online ${selectedDevice ? "on" : ""}`}>
+                  <span className={`status-dot ${selectedDevice ? "ok" : "muted"}`} />
+                  {selectedDevice ? "在线" : "离线"}
+                </span>
+              </div>
+              <div className="compact-row">
+                <span className="ck">安装包</span>
+                <span className="cv">
+                  <strong>v{apk.versionName}</strong>
+                  <span className="mono muted"> ({apk.versionCode})</span>
+                </span>
+                <span className="compact-note">本安装包</span>
+              </div>
+              <div className="compact-row">
+                <span className="ck">设备已装</span>
+                <span className="cv">
+                  {checkingInstalled ? (
+                    <span className="muted">正在读取…</span>
+                  ) : installedError ? (
+                    <span className="text-warn">未知（读取失败）</span>
+                  ) : installed ? (
+                    <>
+                      <strong>{installed.versionName ? `v${installed.versionName}` : "未知版本名"}</strong>
+                      <span className="mono muted"> ({installed.versionCode})</span>
+                    </>
+                  ) : (
+                    <span className="muted">未安装</span>
+                  )}
+                </span>
+                <span className={`compare-result cr-${relation}`}>{relationLabel[relation]}</span>
+              </div>
+            </div>
+
+            <div className={`verdict compact-verdict v-${verdict.tone}`}>
+              <span className="verdict-icon">
+                <Icon name={verdictIcon} size={14} />
+              </span>
+              <div className="verdict-text">
+                <strong>{verdict.title}</strong>
+                <span>{compactVerdict}</span>
+              </div>
+            </div>
+
+            <div className="compact-actions">
+              {installing ? (
+                <button className="btn danger lg grow" onClick={cancelInstall}>
+                  <Icon name="stop" size={16} />
+                  取消安装
+                </button>
+              ) : (
+                <button className="btn primary lg grow" onClick={handleInstall} disabled={!canInstall}>
+                  <Icon name={primaryIcon} size={18} />
+                  {primaryLabel}
+                </button>
+              )}
+              {installStatus === "success" && apk.launchableActivity ? (
+                <button className="btn lg" onClick={launchInstalled} disabled={!selectedDevice || launching}>
+                  <Icon name="play" size={16} />
+                  {launching ? "启动中…" : "启动应用"}
+                </button>
+              ) : null}
+            </div>
+
+            {installStatus !== "idle" ? (
+              <div className="compact-progress">
+                <div className="progress-row">
+                  <div className={`progress ${installing && installPercent == null ? "indeterminate" : ""}`}>
+                    <div
+                      className={`progress-fill ${
+                        installStatus === "success"
+                          ? "ok"
+                          : installStatus === "error" || installStatus === "cancelled"
+                            ? "err"
+                            : "accent"
+                      }`}
+                      style={{ width: progressWidth }}
+                    />
+                  </div>
+                  <span className={`progress-label st-${installStatus}`}>{progressText}</span>
+                </div>
+                <div className="install-message compact-message">{installMessage}</div>
+              </div>
+            ) : null}
+
+            {installStatus === "success" ? (
+              <div className="success-note compact-success">
+                <Icon name="check" size={15} />
+                {apk.appName} 已安装到 {deviceName}
+                {lastResult?.launched ? "，并已启动。" : "。"}
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        <footer className="compact-foot">
+          <span>
+            <Icon name="info" size={13} /> 双击 APK 打开时使用简约小窗
+          </span>
+          <button className="link-btn" onClick={() => onSetCompact?.(false)}>
+            查看权限、模块详情与日志 <Icon name="chevronRight" size={13} />
+          </button>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div className="page install-page">
       <header className="page-head">
@@ -778,6 +1022,14 @@ export function InstallPage({
                 <button className="btn ghost sm" onClick={() => setShowDetails(true)}>
                   <Icon name="info" size={15} />
                   详情
+                </button>
+                <button
+                  className="btn ghost sm"
+                  onClick={() => onSetCompact?.(true)}
+                  title="收起为简约小窗模式"
+                >
+                  <Icon name="collapse" size={15} />
+                  小窗
                 </button>
               </div>
             </div>

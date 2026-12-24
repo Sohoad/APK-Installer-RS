@@ -57,6 +57,9 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [droppedFile, setDroppedFile] = useState<{ path: string; nonce: number } | null>(null);
+  // Compact mini-installer mode: default when an APK is opened via double-click
+  // / "Open with" / file association; the expand button switches to the full app.
+  const [compact, setCompact] = useState(false);
 
   const toastId = useRef(0);
   const snapRef = useRef<Snapshot | null>(null);
@@ -92,6 +95,19 @@ export default function App() {
       /* ignore transient errors */
     }
   }, []);
+
+  const setWindowMode = useCallback(
+    async (next: boolean) => {
+      try {
+        await api.setWindowMode(next);
+        setCompact(next);
+        if (next) setPage("install");
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    },
+    [notify],
+  );
 
   const refreshAll = useCallback(async () => {
     await Promise.all([
@@ -141,25 +157,45 @@ export default function App() {
         if (alive && info) setApk((prev) => prev ?? info);
       })
       .catch(() => {});
-    listen<ApkInfo>("apk-inspected", (e) => {
-      // A file opened through "Open with" / file association / second instance
-      // replaces the current package and jumps back to the install page.
-      setApk(e.payload);
+    // First launch triggered by opening an APK file → start in compact mode
+    // (the backend already resized the window in setup).
+    api
+      .getLaunchMode()
+      .then((m) => {
+        if (alive && m) {
+          setCompact(true);
+          setPage("install");
+        }
+      })
+      .catch(() => {});
+    const unlisteners: UnlistenFn[] = [];
+    const addListener = <T,>(event: string, handler: (payload: T) => void) => {
+      listen<T>(event, (e) => handler(e.payload)).then((fn) => {
+        if (alive) unlisteners.push(fn);
+        else fn();
+      });
+    };
+    addListener<ApkInfo>("apk-inspected", (info) => {
+      setApk(info);
       setPage("install");
-    }).then((fn) => {
-      if (alive) u1 = fn;
-      else fn();
     });
-    listen<string>("apk-error", (e) => {
-      notify(`无法打开安装包：${e.payload}`, "error");
-    }).then((fn) => {
-      if (alive) u2 = fn;
-      else fn();
+    // Opened via double-click / "Open with" / file association / second instance:
+    // always show the compact mini-installer with the new package.
+    addListener<ApkInfo>("apk-external-open", (info) => {
+      setApk(info);
+      setPage("install");
+      setCompact(true);
+    });
+    addListener<null>("compact-requested", () => {
+      setCompact(true);
+      setPage("install");
+    });
+    addListener<string>("apk-error", (msg) => {
+      notify(`无法打开安装包：${msg}`, "error");
     });
     return () => {
       alive = false;
-      u1?.();
-      u2?.();
+      unlisteners.forEach((fn) => fn());
     };
   }, [notify]);
 
@@ -227,13 +263,13 @@ export default function App() {
   const adbOk = !!adb?.available;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${compact ? "compact-mode" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
           <img src="/logo.png" className="brand-logo" alt="" draggable={false} />
           <div className="brand-text">
             <div className="brand-name">APK 安装器</div>
-            <div className="brand-sub">Rust 复刻版 · v{meta?.version ?? "0.1.0"}</div>
+            <div className="brand-sub">Rust 复刻版 · v{meta?.version ?? "0.3.0"}</div>
           </div>
         </div>
 
@@ -291,7 +327,7 @@ export default function App() {
       </aside>
 
       <main className="app-main">
-        {page === "install" ? (
+        {page === "install" || compact ? (
           <InstallPage
             snapshot={snapshot}
             config={config}
@@ -302,6 +338,8 @@ export default function App() {
             droppedFile={droppedFile}
             refreshSnapshot={refreshSnapshot}
             refreshConfig={refreshConfig}
+            compact={compact}
+            onSetCompact={setWindowMode}
           />
         ) : page === "devices" ? (
           <DevicesPage
@@ -357,3 +395,4 @@ export default function App() {
     </div>
   );
 }
+

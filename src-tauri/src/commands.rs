@@ -1891,3 +1891,24 @@ pub fn register_file_association() -> Result<crate::win_assoc::FileAssocStatus, 
 pub fn unregister_file_association() -> Result<crate::win_assoc::FileAssocStatus, String> {
     crate::win_assoc::unregister()
 }
+
+// ───────────────────────────── window modes (compact / full) ─────────────────────────────
+
+/// True when this first-launch invocation was triggered by opening an APK file
+/// (command line, "Open with", file association), so the frontend should start
+/// in the compact mini-installer layout.
+#[tauri::command]
+pub fn get_launch_mode() -> bool {
+    std::env::args().skip(1).any(|a| {
+        !a.starts_with('-') && apk_core::supported_extension(&a) && std::path::Path::new(&a).is_file()
+    })
+}
+
+/// Switches the main window between the compact mini-installer (480×600) and
+/// the full application window (1120×740).
+#[tauri::command]
+pub fn set_window_mode(app: AppHandle, compact: bool) -> Result<(), String> {
+    crate::apply_window_mode(&app, compact)?;
+    crate::logger::info(&format!("window mode -> {}", if compact { "compact" } else { "full" }));
+    Ok(())
+}

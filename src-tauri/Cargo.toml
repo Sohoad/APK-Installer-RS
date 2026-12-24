@@ -1,6 +1,6 @@
 [package]
 name = "apk-installer-rs"
-version = "0.2.0"
+version = "0.3.0"
 description = "APK Installer for Windows — Rust rewrite"
 authors = ["Sohoa"]
 license = "GPL-3.0-or-later"
@@ -31,3 +31,5 @@ winreg = "0.52"
 [features]
 # this feature is used for production builds or when a dev server is not specified
 custom-protocol = ["tauri/custom-protocol"]
+
+

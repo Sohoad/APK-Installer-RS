@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errText } from "../api";
 import { Icon } from "../components/Icons";
 import { Modal } from "../components/Modal";
@@ -91,7 +92,49 @@ export function InstallPage({
   const [showDetails, setShowDetails] = useState(false);
 
   const logBoxRef = useRef<HTMLDivElement>(null);
+  const compactRef = useRef<HTMLDivElement>(null);
   const installing = installStatus === "installing";
+
+  // Compact window: measure the natural content height and ask the backend to
+  // resize the window to exactly fit it (no blank area below the content).
+  useEffect(() => {
+    if (!compact) return;
+    const el = compactRef.current;
+    if (!el) return;
+    let last = -1;
+    let raf = 0;
+    const schedule = () => {
+      window.cancelAnimationFrame(raf);
+      raf = window.requestAnimationFrame(() => {
+        const tb = document.querySelector(".titlebar")?.getBoundingClientRect().height ?? 36;
+        const content = el.getBoundingClientRect().height;
+        const desired = Math.ceil(tb + content);
+        if (desired > 0 && Math.abs(desired - last) >= 1) {
+          last = desired;
+          void api.setCompactHeight(desired).catch(() => {});
+        }
+      });
+    };
+    schedule();
+    const ro = new ResizeObserver(schedule);
+    ro.observe(el);
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [compact]);
+
+  // In the compact window every non-interactive area (cards, text, blank space)
+  // acts as a drag surface so the frameless window can be moved from anywhere.
+  function handleCompactMouseDown(e: React.MouseEvent) {
+    if (e.button !== 0) return;
+    const target = e.target as Element | null;
+    if (target && target.closest("button, a, input, select, textarea, [data-no-drag]")) return;
+    e.preventDefault();
+    void getCurrentWindow().startDragging().catch(() => {});
+  }
 
   const onlineDevices = useMemo(
     () => dedupeDevices(snapshot?.devices ?? []).filter((d) => d.online),
@@ -541,23 +584,7 @@ export function InstallPage({
     })();
 
     return (
-      <div className="compact-shell">
-        <header className="compact-head">
-          <div className="compact-brand">
-            <img src="/logo.png" alt="" draggable={false} />
-            <span className="compact-brand-name">APK 安装器</span>
-            <span className="compact-badge">简约安装</span>
-          </div>
-          <button
-            className="btn sm primary-soft compact-expand"
-            onClick={() => onSetCompact?.(false)}
-            title="切换为完整窗口：查看详情、权限、日志，以及设备与设置"
-          >
-            <Icon name="expand" size={15} />
-            展开完整窗口
-          </button>
-        </header>
-
+      <div className="compact-shell" ref={compactRef} onMouseDown={handleCompactMouseDown}>
         {apkError ? (
           <div className="banner err compact-banner">
             <Icon name="alert" size={16} />

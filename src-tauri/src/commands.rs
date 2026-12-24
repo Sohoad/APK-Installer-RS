@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -791,10 +791,48 @@ async fn abandon_session(adb: &std::path::Path, serial: &str, session: &str) {
     crate::logger::info(&format!("abandon install session {session}: ok={} {}", out.ok, out.combined()));
 }
 
-/// Streamed-session install: `pm install-create` → `pm install-write -S size
-/// session name -` (APK bytes piped through adb shell stdin, so upload progress
-/// is measured byte-for-byte) → `pm install-commit`. Works for one APK and for
-/// split bundles alike and gives real progress instead of just log lines.
+/// Removes the per-session staging directory on the device (best effort).
+async fn cleanup_remote_dir(adb: &std::path::Path, serial: &str, dir: &str) {
+    let _ = adb::run(adb, &["-s", serial, "shell", "rm", "-rf", dir], Duration::from_secs(8)).await;
+}
+
+fn emit_upload_progress(
+    app: &AppHandle,
+    serial: &str,
+    done: u64,
+    total: u64,
+    last_pct: &mut i32,
+    force: bool,
+) {
+    let pct = ((done as f64 / total.max(1) as f64) * 85.0).clamp(0.0, 85.0);
+    let pi = pct.floor() as i32;
+    if force || pi != *last_pct {
+        *last_pct = pi;
+        emit_install_state(
+            app,
+            "installing",
+            &format!("正在传输安装数据… {} / {}", fmt_amount(done), fmt_amount(total)),
+            Some(serial),
+            Some(pct),
+            Some("upload"),
+        );
+    }
+}
+
+/// Session install with device-side staging:
+///   `pm install-create -r -t [-d] -S total`
+///   → for each APK: `adb push <local> /data/local/tmp/apk-installer-rs-<session>/<name>`
+///     while polling the remote file size (`stat -c %s`) for real upload progress
+///   → `pm install-write -S size <session> <name> <remote_path>` (reads the file on
+///     the device; no binary data is piped through `adb shell` stdin)
+///   → `pm install-commit <session>` → remove the staging directory.
+///
+/// Why not pipe the APK through `adb shell` stdin on Windows? adb.exe's shell
+/// stdin forwarding is not binary-safe / truncates large writes there (verified:
+/// a 12.7 MB APK arrived as a corrupt ~1 KB file, causing
+/// INSTALL_PARSE_FAILED_NOT_APK at commit). `adb push` uses the sync protocol and
+/// transfers the exact bytes; polling the remote size still gives byte-accurate
+/// progress measured on the device.
 async fn install_via_session(
     app: &AppHandle,
     state: &SharedState,
@@ -856,19 +894,36 @@ async fn install_via_session(
         files.len()
     ));
 
-    let total_f = total.max(1) as f64;
+    let remote_dir = format!("/data/local/tmp/apk-installer-rs-{session}");
+    let mk = adb::run(
+        adb,
+        &["-s", serial, "shell", "mkdir", "-p", &remote_dir],
+        Duration::from_secs(8),
+    )
+    .await;
+    if !(mk.ok && !mk.timed_out) {
+        abandon_session(adb, serial, &session).await;
+        return SessionAttempt::Failed(format!(
+            "无法在设备上创建临时目录：{}",
+            mk.combined().lines().next().unwrap_or("未知错误")
+        ));
+    }
+
     let mut uploaded: u64 = 0;
+    let mut last_pct: i32 = -1;
     for (path, size, name) in files.iter() {
         if token.is_cancelled() {
+            cleanup_remote_dir(adb, serial, &remote_dir).await;
             abandon_session(adb, serial, &session).await;
             return SessionAttempt::Cancelled;
         }
+        let remote_path = format!("{remote_dir}/{name}");
         let size_s = size.to_string();
+
+        // 1) adb push (binary-safe sync protocol) with remote-size polling.
         let mut cmd = Command::new(adb);
-        cmd.args([
-            "-s", serial, "shell", "pm", "install-write", "-S", &size_s, &session, name, "-",
-        ]);
-        cmd.stdin(std::process::Stdio::piped())
+        cmd.args(["-s", serial, "push", path, &remote_path]);
+        cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
@@ -877,6 +932,7 @@ async fn install_via_session(
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
+                cleanup_remote_dir(adb, serial, &remote_dir).await;
                 abandon_session(adb, serial, &session).await;
                 return SessionAttempt::Failed(format!("无法启动 adb：{e}"));
             }
@@ -889,128 +945,35 @@ async fn install_via_session(
             spawn_pipe_reader(e, tx.clone());
         }
         drop(tx);
-        let Some(mut stdin) = child.stdin.take() else {
-            let _ = child.start_kill();
-            abandon_session(adb, serial, &session).await;
-            return SessionAttempt::Failed("无法写入 adb 标准输入".into());
-        };
-        let mut file = match tokio::fs::File::open(path).await {
-            Ok(f) => f,
-            Err(e) => {
-                drop(stdin);
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                abandon_session(adb, serial, &session).await;
-                return SessionAttempt::Failed(format!("无法读取安装包文件：{e}"));
-            }
-        };
-        let mut buf = vec![0u8; 64 * 1024];
+
         let mut output: Vec<String> = Vec::new();
         let mut rx_open = true;
-        let mut file_written: u64 = 0;
-        let mut last_pct: i32 = -1;
         let mut cancelled = false;
-        let mut write_err: Option<String> = None;
-
-        loop {
-            tokio::select! {
-                _ = token.cancelled() => {
-                    cancelled = true;
-                    break;
-                }
-                line = rx.recv(), if rx_open => {
-                    match line {
-                        Some(l) => record_install_line(app, state, l, &mut output),
-                        None => rx_open = false,
-                    }
-                }
-                r = file.read(&mut buf) => {
-                    match r {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let write_fut = tokio::time::timeout(Duration::from_secs(40), stdin.write_all(&buf[..n]));
-                            tokio::pin!(write_fut);
-                            let w = tokio::select! {
-                                _ = token.cancelled() => { cancelled = true; break; }
-                                res = &mut write_fut => res,
-                            };
-                            match w {
-                                Ok(Ok(())) => {
-                                    file_written += n as u64;
-                                    let done = uploaded + file_written;
-                                    let pct = ((done as f64 / total_f) * 85.0).clamp(0.0, 85.0);
-                                    let pi = pct.floor() as i32;
-                                    if pi != last_pct {
-                                        last_pct = pi;
-                                        emit_install_state(
-                                            app,
-                                            "installing",
-                                            &format!("正在传输安装数据… {} / {}", fmt_amount(done), fmt_amount(total)),
-                                            Some(serial),
-                                            Some(pct),
-                                            Some("upload"),
-                                        );
-                                    }
-                                }
-                                Ok(Err(e)) => {
-                                    write_err = Some(format!("写入安装数据失败：{e}（设备可能已断开）"));
-                                    break;
-                                }
-                                Err(_) => {
-                                    write_err = Some("写入安装数据超时（设备长时间未接收数据）".into());
-                                    break;
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            write_err = Some(format!("读取安装包失败：{e}"));
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        // Close stdin so pm install-write sees EOF after exactly `size` bytes.
-        drop(stdin);
-
-        if cancelled {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
-            while let Ok(Some(l)) = tokio::time::timeout(Duration::from_millis(120), rx.recv()).await {
-                record_install_line(app, state, l, &mut output);
-            }
-            abandon_session(adb, serial, &session).await;
-            return SessionAttempt::Cancelled;
-        }
-        if let Some(e) = write_err {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
-            abandon_session(adb, serial, &session).await;
-            return SessionAttempt::Failed(e);
-        }
-
-        // Wait for `pm install-write` to finish while draining its output.
-        let deadline = Instant::now() + Duration::from_secs(120);
         let mut status: Option<std::process::ExitStatus> = None;
         let mut drain_deadline: Option<Instant> = None;
+        let deadline = Instant::now() + Duration::from_secs(1800);
         loop {
+            if status.is_some() && (!rx_open || drain_deadline.map(|d| Instant::now() >= d).unwrap_or(false)) {
+                break;
+            }
             if Instant::now() >= deadline {
                 break;
             }
-            if let Some(d) = drain_deadline {
-                if !rx_open || Instant::now() >= d {
+            tokio::select! {
+                _ = token.cancelled(), if status.is_none() => {
+                    cancelled = true;
+                    let _ = child.start_kill();
+                    let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
                     break;
                 }
-            }
-            tokio::select! {
                 st = child.wait(), if status.is_none() => {
                     match st {
                         Ok(s) => {
                             status = Some(s);
-                            drain_deadline = Some(Instant::now() + Duration::from_millis(500));
+                            drain_deadline = Some(Instant::now() + Duration::from_millis(400));
                         }
                         Err(e) => {
-                            output.push(format!("等待 adb 进程失败：{e}"));
+                            output.push(format!("等待 adb push 进程失败：{e}"));
                             break;
                         }
                     }
@@ -1021,27 +984,76 @@ async fn install_via_session(
                         None => rx_open = false,
                     }
                 }
+                _ = tokio::time::sleep(Duration::from_millis(85)), if status.is_none() => {
+                    // Poll how many bytes have actually landed on the device.
+                    let st = adb::run(
+                        adb,
+                        &["-s", serial, "shell", "stat", "-c", "%s", &remote_path],
+                        Duration::from_millis(1500),
+                    )
+                    .await;
+                    if st.ok && !st.timed_out {
+                        if let Ok(sz) = st.stdout.trim().parse::<u64>() {
+                            let cur = sz.min(*size);
+                            emit_upload_progress(app, serial, uploaded + cur, total, &mut last_pct, false);
+                        }
+                    }
+                }
             }
+        }
+        if cancelled {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+            cleanup_remote_dir(adb, serial, &remote_dir).await;
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Cancelled;
         }
         if status.is_none() {
             let _ = child.start_kill();
             let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+            cleanup_remote_dir(adb, serial, &remote_dir).await;
             abandon_session(adb, serial, &session).await;
-            return SessionAttempt::Failed("等待设备写入安装包超时".into());
+            return SessionAttempt::Failed("推送安装包超时（设备长时间未接收数据）".into());
         }
         let code = status.and_then(|s| s.code());
-        let exit_ok = status.map(|s| s.success()).unwrap_or(false);
-        let joined = output.join("\n").to_ascii_lowercase();
-        let reported_success = joined
+        if !status.map(|s| s.success()).unwrap_or(false) {
+            let why = pick_failure_message(&output, code);
+            cleanup_remote_dir(adb, serial, &remote_dir).await;
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Failed(format!("推送 {} 到设备失败：{}", name, why));
+        }
+        uploaded += *size;
+        emit_upload_progress(app, serial, uploaded, total, &mut last_pct, true);
+
+        // 2) pm install-write reads the already-pushed device-side file.
+        let out = adb::run(
+            adb,
+            &[
+                "-s", serial, "shell", "pm", "install-write", "-S", &size_s, &session, name, &remote_path,
+            ],
+            Duration::from_secs(180),
+        )
+        .await;
+        let text = out.combined();
+        let mut lines: Vec<String> = Vec::new();
+        for l in text.lines() {
+            record_install_line(app, state, l.to_string(), &mut lines);
+        }
+        if out.timed_out {
+            cleanup_remote_dir(adb, serial, &remote_dir).await;
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Failed(format!("设备处理 {} 超时", name));
+        }
+        let lower = text.to_ascii_lowercase();
+        let reported_success = lower
             .lines()
             .any(|l| l.trim() == "success" || l.trim().starts_with("success:"));
-        let ok = exit_ok && reported_success && !joined.contains("failure") && !joined.contains("error");
-        if !ok {
-            let why = pick_failure_message(&output, code);
+        if !(out.ok && reported_success && !lower.contains("failure") && !lower.contains("error")) {
+            let why = pick_failure_message(&lines, out.code);
+            cleanup_remote_dir(adb, serial, &remote_dir).await;
             abandon_session(adb, serial, &session).await;
             return SessionAttempt::Failed(format!("写入 {} 失败：{}", name, why));
         }
-        uploaded += *size;
     }
 
     emit_install_state(
@@ -1063,6 +1075,7 @@ async fn install_via_session(
     for l in text.lines() {
         record_install_line(app, state, l.to_string(), &mut lines);
     }
+    cleanup_remote_dir(adb, serial, &remote_dir).await;
     if out.timed_out {
         return SessionAttempt::Failed("等待系统完成安装超时（安装会话可能仍在处理，请稍后在设备上确认）".into());
     }
@@ -1911,4 +1924,21 @@ pub fn set_window_mode(app: AppHandle, compact: bool) -> Result<(), String> {
     crate::apply_window_mode(&app, compact)?;
     crate::logger::info(&format!("window mode -> {}", if compact { "compact" } else { "full" }));
     Ok(())
+}
+
+/// Auto-fit the compact window height to its measured content (no blank area).
+#[tauri::command]
+pub fn set_compact_height(app: AppHandle, height: f64) -> Result<(), String> {
+    crate::set_compact_height(&app, height)
+}
+
+/// Called by the frontend once the first layout is ready; the main window is
+/// created hidden so it never flashes at the wrong size / empty white frame.
+#[tauri::command]
+pub fn ui_ready(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        crate::logger::info("main window shown (ui_ready)");
+    }
 }

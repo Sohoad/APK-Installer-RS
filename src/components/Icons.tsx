@@ -31,6 +31,8 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M3 21l7-7" />
     </>
   ),
+  minimize: <path d="M5 12h14" />,
+  maximize: <rect x="5" y="5" width="14" height="14" rx="1.5" />,
   phone: (
     <>
       <rect x="6" y="2.5" width="12" height="19" rx="2.5" />

@@ -18,6 +18,8 @@ export const api = {
   getCurrentApk: () => invoke<ApkInfo | null>("get_current_apk"),
   getLaunchMode: () => invoke<boolean>("get_launch_mode"),
   setWindowMode: (compact: boolean) => invoke<void>("set_window_mode", { compact }),
+  setCompactHeight: (height: number) => invoke<void>("set_compact_height", { height }),
+  uiReady: () => invoke<void>("ui_ready"),
   refreshDevices: () => invoke<Snapshot>("refresh_devices"),
   updatePreferences: (patch: {
     theme?: Theme;

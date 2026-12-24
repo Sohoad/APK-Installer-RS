@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errText } from "./api";
 import { Icon } from "./components/Icons";
+import { TitleBar } from "./components/TitleBar";
 import { InstallPage } from "./pages/InstallPage";
 import { DevicesPage } from "./pages/DevicesPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -48,6 +50,38 @@ function looksLikeApk(path: string): boolean {
   return /\.(apk|apks|xapk|apkm)$/i.test(path.trim());
 }
 
+type ResizeDir = "North" | "South" | "East" | "West" | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
+const RESIZE_HANDLES: { cls: string; dir: ResizeDir }[] = [
+  { cls: "n", dir: "North" },
+  { cls: "s", dir: "South" },
+  { cls: "e", dir: "East" },
+  { cls: "w", dir: "West" },
+  { cls: "ne", dir: "NorthEast" },
+  { cls: "nw", dir: "NorthWest" },
+  { cls: "se", dir: "SouthEast" },
+  { cls: "sw", dir: "SouthWest" },
+];
+
+/** Invisible edge/corner grips so the frameless full window stays resizable. */
+function ResizeHandles() {
+  const win = getCurrentWindow();
+  return (
+    <>
+      {RESIZE_HANDLES.map(({ cls, dir }) => (
+        <div
+          key={cls}
+          className={`resize-handle rh-${cls}`}
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            void win.startResizeDragging(dir).catch(() => {});
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
 export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -60,6 +94,9 @@ export default function App() {
   // Compact mini-installer mode: default when an APK is opened via double-click
   // / "Open with" / file association; the expand button switches to the full app.
   const [compact, setCompact] = useState(false);
+  // null = still asking the backend how this instance was launched
+  const [launchMode, setLaunchMode] = useState<boolean | null>(null);
+  const readySent = useRef(false);
 
   const toastId = useRef(0);
   const snapRef = useRef<Snapshot | null>(null);
@@ -72,6 +109,18 @@ export default function App() {
       () => setToasts((prev) => prev.filter((x) => x.id !== id)),
       type === "error" ? 6500 : 3800,
     );
+  }, []);
+
+  // The window is created hidden; reveal it only after the first layout is ready
+  // (in compact mode: after the APK is parsed and the height is auto-fitted).
+  const sendReady = useCallback(() => {
+    if (readySent.current) return;
+    readySent.current = true;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        void api.uiReady().catch(() => {});
+      });
+    });
   }, []);
 
   const refreshSnapshot = useCallback(async (): Promise<Snapshot> => {
@@ -162,12 +211,16 @@ export default function App() {
     api
       .getLaunchMode()
       .then((m) => {
-        if (alive && m) {
+        if (!alive) return;
+        setLaunchMode(m);
+        if (m) {
           setCompact(true);
           setPage("install");
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setLaunchMode(false);
+      });
     const unlisteners: UnlistenFn[] = [];
     const addListener = <T,>(event: string, handler: (payload: T) => void) => {
       listen<T>(event, (e) => handler(e.payload)).then((fn) => {
@@ -192,12 +245,30 @@ export default function App() {
     });
     addListener<string>("apk-error", (msg) => {
       notify(`无法打开安装包：${msg}`, "error");
+      window.setTimeout(sendReady, 300);
     });
     return () => {
       alive = false;
       unlisteners.forEach((fn) => fn());
     };
-  }, [notify]);
+  }, [notify, sendReady]);
+
+  // Reveal the hidden window at the right moment:
+  //  - normal launch: after the first snapshot arrived and the full layout painted;
+  //  - APK double-click launch: after the compact layout has loaded the APK and
+  //    auto-fitted its height (so there is no big-window flash and no blank area).
+  useEffect(() => {
+    if (launchMode === null) return;
+    if (!launchMode) {
+      if (!snapshot) return;
+      const t = window.setTimeout(sendReady, 40);
+      return () => window.clearTimeout(t);
+    }
+    if (apk) {
+      const t = window.setTimeout(sendReady, 200);
+      return () => window.clearTimeout(t);
+    }
+  }, [launchMode, apk, snapshot, sendReady]);
 
   // small cross-page navigation events (e.g. settings → devices)
   useEffect(() => {
@@ -264,16 +335,10 @@ export default function App() {
 
   return (
     <div className={`app-shell ${compact ? "compact-mode" : ""}`}>
-      <aside className="sidebar">
-        <div className="brand">
-          <img src="/logo.png" className="brand-logo" alt="" draggable={false} />
-          <div className="brand-text">
-            <div className="brand-name">APK 安装器</div>
-            <div className="brand-sub">Rust 复刻版 · v{meta?.version ?? "0.3.0"}</div>
-          </div>
-        </div>
-
-        <nav className="nav" aria-label="主导航">
+      <TitleBar compact={compact} onExpand={() => void setWindowMode(false)} />
+      <div className="shell-body">
+        <aside className="sidebar">
+          <nav className="nav" aria-label="主导航">
           {NAV_ITEMS.map((item) => (
             <button
               key={item.key}
@@ -291,11 +356,11 @@ export default function App() {
               {item.key === "install" && apk ? <span className="nav-dot" title="已载入安装包" /> : null}
             </button>
           ))}
-        </nav>
+          </nav>
 
-        <div className="sidebar-spacer" />
+          <div className="sidebar-spacer" />
 
-        <div className="solve-tip">
+          <div className="solve-tip">
           <div className="solve-tip-title">
             <Icon name="sparkles" size={15} /> 无线调试小贴士
           </div>
@@ -303,9 +368,9 @@ export default function App() {
             手机开启“无线调试”后，添加一次 IP 和端口即可。应用会记住它，并在断线后自动重连；输入
             IP 时还会从历史记录和本机网络里推测候选地址。
           </div>
-        </div>
+          </div>
 
-        <div className="side-status">
+          <div className="side-status">
           <div className="side-status-row">
             <span
               className={`status-dot ${adbOk ? (onlineCount > 0 ? "ok" : "warn") : "err"}`}
@@ -323,42 +388,45 @@ export default function App() {
           <div className="side-status-sub">
             {adbOk ? `adb ${adb?.version ?? ""}` : "请在设备页或设置中配置 adb.exe"}
           </div>
-        </div>
-      </aside>
+          </div>
+        </aside>
 
-      <main className="app-main">
-        {page === "install" || compact ? (
-          <InstallPage
-            snapshot={snapshot}
-            config={config}
-            apk={apk}
-            setApk={setApk}
-            notify={notify}
-            onNavigate={setPage}
-            droppedFile={droppedFile}
-            refreshSnapshot={refreshSnapshot}
-            refreshConfig={refreshConfig}
-            compact={compact}
-            onSetCompact={setWindowMode}
-          />
-        ) : page === "devices" ? (
-          <DevicesPage
-            snapshot={snapshot}
-            config={config}
-            notify={notify}
-            refreshSnapshot={refreshSnapshot}
-            refreshConfig={refreshConfig}
-          />
-        ) : (
-          <SettingsPage
-            config={config}
-            snapshot={snapshot}
-            meta={meta}
-            notify={notify}
-            refreshAll={refreshAll}
-          />
-        )}
-      </main>
+        <main className="app-main">
+          {page === "install" || compact ? (
+            <InstallPage
+              snapshot={snapshot}
+              config={config}
+              apk={apk}
+              setApk={setApk}
+              notify={notify}
+              onNavigate={setPage}
+              droppedFile={droppedFile}
+              refreshSnapshot={refreshSnapshot}
+              refreshConfig={refreshConfig}
+              compact={compact}
+              onSetCompact={setWindowMode}
+            />
+          ) : page === "devices" ? (
+            <DevicesPage
+              snapshot={snapshot}
+              config={config}
+              notify={notify}
+              refreshSnapshot={refreshSnapshot}
+              refreshConfig={refreshConfig}
+            />
+          ) : (
+            <SettingsPage
+              config={config}
+              snapshot={snapshot}
+              meta={meta}
+              notify={notify}
+              refreshAll={refreshAll}
+            />
+          )}
+        </main>
+      </div>
+
+      {!compact ? <ResizeHandles /> : null}
 
       <div className="toast-stack" aria-live="polite">
         {toasts.map((t) => (
@@ -395,4 +463,3 @@ export default function App() {
     </div>
   );
 }
-

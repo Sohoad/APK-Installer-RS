@@ -15,8 +15,12 @@ use tauri::{Emitter, LogicalSize, Manager};
 
 /// Compact "mini installer" window used when an APK is opened via double-click
 /// / "Open with" / file association; the user can expand it to the full window.
-pub const COMPACT_SIZE: (f64, f64) = (480.0, 600.0);
-pub const COMPACT_MIN: (f64, f64) = (440.0, 520.0);
+/// Compact width is fixed at 480; height starts small and is auto-fitted by
+/// the frontend to the actual content (no blank area below the content).
+pub const COMPACT_WIDTH: f64 = 480.0;
+pub const COMPACT_INITIAL_HEIGHT: f64 = 381.0;
+pub const COMPACT_MIN: (f64, f64) = (440.0, 320.0);
+pub const COMPACT_HEIGHT_RANGE: (f64, f64) = (320.0, 900.0);
 pub const FULL_SIZE: (f64, f64) = (1120.0, 740.0);
 pub const FULL_MIN: (f64, f64) = (920.0, 620.0);
 
@@ -30,7 +34,7 @@ pub fn apply_window_mode(app: &tauri::AppHandle, compact: bool) -> Result<(), St
     if compact {
         win.set_min_size(Some(LogicalSize::<f64>::new(COMPACT_MIN.0, COMPACT_MIN.1)))
             .map_err(|e| format!("调整窗口大小失败：{e}"))?;
-        win.set_size(LogicalSize::<f64>::new(COMPACT_SIZE.0, COMPACT_SIZE.1))
+        win.set_size(LogicalSize::<f64>::new(COMPACT_WIDTH, COMPACT_INITIAL_HEIGHT))
             .map_err(|e| format!("调整窗口大小失败：{e}"))?;
     } else {
         win.set_min_size(Some(LogicalSize::<f64>::new(FULL_MIN.0, FULL_MIN.1)))
@@ -39,7 +43,22 @@ pub fn apply_window_mode(app: &tauri::AppHandle, compact: bool) -> Result<(), St
             .map_err(|e| format!("调整窗口大小失败：{e}"))?;
     }
     let _ = win.center();
-    let _ = win.set_focus();
+    Ok(())
+}
+
+/// Auto-fits the compact window height to the measured content height so the
+/// window ends right below the footer (no empty area).
+pub fn set_compact_height(app: &tauri::AppHandle, height: f64) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "找不到主窗口".to_string())?;
+    let h = if height.is_finite() {
+        height.round().clamp(COMPACT_HEIGHT_RANGE.0, COMPACT_HEIGHT_RANGE.1)
+    } else {
+        COMPACT_INITIAL_HEIGHT
+    };
+    win.set_size(LogicalSize::<f64>::new(COMPACT_WIDTH, h))
+        .map_err(|e| format!("调整窗口高度失败：{e}"))?;
     Ok(())
 }
 
@@ -101,6 +120,9 @@ fn main() {
                 if let Err(e) = apply_window_mode(app, true) {
                     logger::error(&format!("compact window resize failed: {e}"));
                 }
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_focus();
+                }
                 let _ = app.emit("compact-requested", ());
                 open_path_async(handle, st, arg);
             }
@@ -123,6 +145,21 @@ fn main() {
                 let _ = handle.emit("compact-requested", ());
                 open_path_async(handle.clone(), shared.clone(), arg);
             }
+
+            // The main window starts hidden (visible=false) so it never flashes
+            // at the wrong size. The frontend calls ui_ready once its first
+            // layout is complete; this timer is only a safety net.
+            let fallback_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                if let Some(win) = fallback_handle.get_webview_window("main") {
+                    if !win.is_visible().unwrap_or(false) {
+                        logger::error("frontend did not call ui_ready within 5s; showing window anyway");
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
+            });
 
             monitor::spawn(handle, shared.clone());
             Ok(())
@@ -170,6 +207,8 @@ fn main() {
             commands::unregister_file_association,
             commands::get_launch_mode,
             commands::set_window_mode,
+            commands::set_compact_height,
+            commands::ui_ready,
         ]);
 
     builder

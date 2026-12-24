@@ -437,7 +437,7 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
           </div>
           <div className="about-text">
             <div className="about-title">
-              APK 安装器 <span className="tag accent">Rust 复刻版 v{meta?.version ?? "0.3.0"}</span>
+              APK 安装器 <span className="tag accent">Rust 复刻版 v{meta?.version ?? "0.4.0"}</span>
             </div>
             <div className="about-desc">
               <a
@@ -507,4 +507,5 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
     </div>
   );
 }
+
 

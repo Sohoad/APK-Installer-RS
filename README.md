@@ -1,17 +1,18 @@
 # APK 安装器 · Rust 复刻版
 
-> [Paving-Base/APK-Installer](https://github.com/Paving-Base/APK-Installer) 的 Rust 重写版本（v0.3.0）。
+> [Paving-Base/APK-Installer](https://github.com/Paving-Base/APK-Installer) 的 Rust 重写版本（v0.4.0）。
 > Windows 桌面应用 · Tauri v2 + React + 纯 Rust APK 解析与安装后端。
 
 把 `.apk` / `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。界面沿用原版的 Fluent / WinUI 风格，核心全部重写为 Rust，并按需求取舍：
 
 - **不含 Windows Subsystem for Android（WSA）相关功能**：不启动 WSA、不引导安装 WSA、不强制只连接 WSA。
 - **APK 可直接用本应用打开**：注册为 `.apk / .apks / .xapk / .apkm` 的打开方式（"打开方式"列表可选「APK 安装器」）；NSIS 安装包自动注册，便携版在设置里一键关联；应用已运行时再次打开 APK 会复用现有窗口直接加载。
-- **双击 APK 打开默认是简约小窗**：通过文件关联 / 命令行 / 再次双击 APK 打开时，窗口以 480×600 的简约安装小窗显示（应用图标、名称、版本、模块徽标、设备版本比对、安装按钮与实时进度），右上角有「展开完整窗口」按钮一键切到完整应用界面；完整窗口安装页也有「小窗」按钮切回。切换窗口模式时安装任务、进度与日志状态保持不变。正常启动应用（不带 APK 参数）仍是完整窗口。
+- **双击 APK 打开默认是简约小窗（高度随内容自适应，无下方空白）**：通过文件关联 / 命令行 / 再次双击 APK 打开时，窗口隐藏启动、解析完成并排版好之后才显示为简约小窗（不会先闪一下大窗口）；小窗只显示应用摘要、设备版本比对、结论、安装按钮与进度，高度由内容决定（初始约 480×381，安装中约 480×430，成功后约 480×470）。右上角有「展开完整窗口」按钮一键切到完整应用界面；完整窗口安装页也有「小窗」按钮切回。切换窗口模式时安装任务、进度与日志状态保持不变。正常启动应用（不带 APK 参数）仍是完整窗口。
+- **自绘无边框标题栏（大窗、小窗一致）**：关闭系统标题栏（`decorations: false`），由应用自绘标题栏：应用图标/名称、最小化、最大化/还原（小窗时为展开完整窗口）、关闭；标题栏可拖动、双击最大化/展开。小窗内所有非交互区域（文字、卡片、空白处）均可按住拖动整个窗口；完整窗口四边与四角有透明拖拽热区可调整大小。
 - **安装界面简约**：只保留图标、应用名、包名、版本（versionName + versionCode）、大小与 minSdk；权限、特性、ABI、分包、Xposed 作用域等全部收进「详情」。
 - **安装前与当前设备比对**：读取设备上该包的安装状态与版本，区分「未安装 / 可更新 / 版本相同 / 设备版本更高（将降级）」；显示已装版本名、versionCode 与差值；降级安装自动追加 `adb -d`。
 - **识别 Xposed / LSPosed 模块**：解析 `xposedmodule`、`xposeddescription`、`xposedminversion`、`xposedscope`（含 `@array` 资源作用域）与 `assets/xposed_init`；兼容旧版仅 `xposed_init` 的模块；界面显示模块徽标与摘要，详情里列出作用域包名与初始化入口类。
-- **安装显示实时进度**：采用 `pm install-create` → `pm install-write -S <size> … -` → `pm install-commit` 流式会话，把 APK 字节直接经 stdin 写给设备并逐块计量：进度条显示真实百分比与已传输/总大小（如 `40% · 5.8 MB / 12.2 MB`），提交阶段显示「完成中」，成功到 100%。设备不支持会话安装时自动回退到 `adb install` / `install-multiple`，并解析其 `[ xx%]` 行（没有百分比时显示不确定进度条）。支持中途取消（结束子进程并 `pm install-abandon`）。
+- **安装显示实时进度（真机验证）**：采用设备暂存会话 `pm install-create` → `adb push` 到设备 `/data/local/tmp/apk-installer-rs-<session>/`（同时轮询设备端文件大小 `stat -c %s` 得到真实已传输字节）→ `pm install-write -S <size> <session> <name> <设备端路径>` → `pm install-commit`。进度条显示设备实际收到的百分比与大小（如 `41% · 正在传输安装数据… 5.9 MB / 12.2 MB`），提交阶段显示「完成中」，成功到 100%；真机（M098FE）实测安装 F-Droid 与重装追风均成功。设备不支持会话安装时自动回退到 `adb install` / `install-multiple`，并解析其 `[ xx%]` 行（没有百分比时显示不确定进度条）。支持中途取消（结束推送子进程、清理设备暂存并 `pm install-abandon`）。
 - **自动探测已连接的设备**：每 1.8 秒刷新 ADB 设备列表；显示型号、厂商、Android 版本、API 与在线/离线/未授权状态；USB、无线（mDNS）、模拟器统一展示。
 - **记住手动连接过的无线调试设备**：IP、端口、备注名、自动重连开关持久化；每条记录实时显示 在线 / 连接中 / 离线 / 连接失败（含原因）/ 已暂停 / 未授权；IP 可内联编辑，输入 IP 时有自动推测候选。
 - **纯 Rust 解析 APK**：内置 AXML + `resources.arsc` 解析器（含 `@array` 复杂资源表项），不依赖 `aapt`。
@@ -28,7 +29,7 @@
 
 ![小窗内的安装进度](docs/screenshots/compact-progress.png)
 
-> 小窗截图使用假 adb（`Fake_Phone`）验证；480×600 逻辑像素，在 2× 缩放下截图为 960×1200。
+> 小窗截图使用假 adb（`Fake_Phone`）验证；宽度固定 480，高度随内容自适应：安装前 381（截图 960×762）、安装中 430（截图 960×860），2× 缩放。
 
 **安装页（简约信息 + 设备版本比对 + Xposed 模块徽标）**
 
@@ -38,7 +39,7 @@
 
 ![安装页](docs/screenshots/install-page.png)
 
-**流式安装进度（用假 adb 验证的安装中状态）**
+**安装进度（用假 adb 验证的安装中状态；下图为 v0.2 界面截图，最新小窗样式见上方）**
 
 ![安装进度](docs/screenshots/install-progress.png)
 
@@ -55,16 +56,20 @@
 ## ✨ 功能
 
 ### 小窗（简约安装窗口）与完整窗口
-- **何时进入小窗**：首次启动带 APK 文件参数（资源管理器双击 / 右键「打开方式」/ 文件关联 / 命令行 `apk-installer-rs.exe <apk>`），或应用已在运行时收到第二个实例转发的 APK 路径。后端立即把主窗口调整为 `480×600`（最小 `440×520`）并居中；前端 `get_launch_mode()` 判断首次启动参数，直接渲染小窗界面，避免完整界面闪一下；第二实例则先发 `compact-requested`，解析完成后再发 `apk-external-open` 切换到新包。
+- **何时进入小窗**：首次启动带 APK 文件参数（资源管理器双击 / 右键「打开方式」/ 文件关联 / 命令行 `apk-installer-rs.exe <apk>`），或应用已在运行时收到第二个实例转发的 APK 路径。后端立即把主窗口调整为紧凑尺寸（宽 480，初始高 381，最小 440×320）并居中；前端 `get_launch_mode()` 判断首次启动参数，直接渲染小窗界面。第二实例则先发 `compact-requested`，解析完成后再发 `apk-external-open` 切换到新包。
+- **不再闪大窗口**：主窗口在 `tauri.conf.json` 中 `visible: false` 创建。首次启动时后端在显示前就按模式设好尺寸；前端在首屏布局完成后调用 `ui_ready` 才 `show()` 窗口——带 APK 启动时还会等到 APK 解析完成、小窗高度自适应完成之后才显示；正常启动则等首批快照到达并完成首帧渲染后显示。后端另有 5 秒兜底定时器，万一前端异常也会显示窗口。
 - **小窗内容**（只保留安装必需信息）：
-  - 顶栏：应用图标 + 「APK 安装器 · 简约安装」+ 右侧 **「展开完整窗口」** 按钮；
+  - 自绘标题栏：应用图标 + 「APK 安装器 · 简约安装」+ 右侧 **「展开完整窗口」** 按钮，以及最小化 / 最大化（展开完整窗口）/ 关闭按钮；按住标题栏即可拖动窗口，双击标题栏展开完整窗口；
   - 应用摘要：图标、应用名、Xposed/旧版模块或分包徽标、包名、`v版本名（versionCode） · 大小 · minSdk`；若为 Xposed 模块显示一行模块描述与作用域数量；
   - 三行对照：当前设备（型号 · 无线/USB · Android · API · 在线状态）、本安装包版本、设备已装版本与比较结果徽标；下方结论条显示安装/升级/同版本/降级/不兼容/无法读取等原因；
   - 主按钮：安装 / 更新 / 重新安装 / 降级安装 / 等待设备 / 设备版本不兼容；安装中变为「取消安装」，成功后出现「启动应用」；
   - 安装中显示实时进度条、百分比与已传输/总大小，取消/失败/成功状态与完整窗口一致；成功显示「已安装到 …」提示；
   - 底部提示「双击 APK 打开时使用简约小窗」+「查看权限、模块详情与日志」链接（同样触发展开）。
-- **展开 / 收起**：小窗点「展开完整窗口」（顶栏或底部链接）→ 调后端 `set_window_mode(false)`：窗口恢复为 `1120×740`（最小 `920×620`）、居中并置前，显示完整界面（侧边栏、详情、权限、日志、设备管理、设置等）；完整窗口安装页右上角「小窗」按钮 → `set_window_mode(true)` 切回小窗。两种模式共用同一个 `InstallPage` 组件实例，仅布局分支不同，所以**切换不会丢失正在进行的安装、进度、日志或已解析的安装包**。
-- 小窗内容恰好占满 480×600（实测初始/安装中/成功三种状态 `scrollHeight == clientHeight == 600`）；若用户把窗口缩小到最小尺寸，小窗内容区可纵向滚动。
+- **高度随内容自适应（没有底部空白）**：`InstallPage` 在小窗模式下用 `ResizeObserver` 测量 `.compact-shell` 自然高度，加上标题栏高度后调用后端 `set_compact_height(height)` 把窗口高度精确设成「标题栏 + 内容」；内容变化（出现进度条、成功提示、换包、报错）时自动跟着变高/变矮（夹在 320–900 之间）。实测初始 381、安装中 430、成功 470，三种状态 `document.scrollHeight == clientHeight == innerHeight`，内容底部正好是窗口底部内边距。
+- **整窗可拖动**：小窗内除按钮/链接/输入框等交互元素外，任意区域（应用名、版本信息、对照行、结论条、进度文字、空白处）按下鼠标左键都会调用 Tauri `startDragging()` 拖动整个窗口；标题栏同样可拖动。小窗宽度固定 480 且高度自动贴合，因此不提供边缘拖拽缩放。
+- **展开 / 收起**：小窗点「展开完整窗口」（标题栏按钮、最大化按钮或底部链接）→ 调后端 `set_window_mode(false)`：窗口恢复为 `1120×740`（最小 `920×620`）、居中，显示完整界面（侧边栏、详情、权限、日志、设备管理、设置等）；完整窗口安装页右上角「小窗」按钮 → `set_window_mode(true)` 切回小窗并自动贴合高度。两种模式共用同一个 `InstallPage` 组件实例，仅布局分支不同，所以**切换不会丢失正在进行的安装、进度、日志或已解析的安装包**。
+- **自绘标题栏与窗口控制（大小窗共用）**：`decorations: false` 去掉系统标题栏；`TitleBar.tsx` 自绘：左为应用图标 + 「APK 安装器」（大窗附「Rust 复刻版」，小窗附「简约安装」徽标），右为窗口控制按钮（最小化 / 最大化或展开完整窗口 / 关闭，关闭悬停变红）。大窗最大化按钮调用 `toggleMaximize()`（可最大化/还原），双击标题栏同样切换；小窗最大化按钮与双击标题栏都展开为完整窗口。拖拽/最小化/最大化/关闭通过 Tauri window API，权限在 `capabilities/default.json` 显式声明（`allow-start-dragging`、`allow-start-resize-dragging`、`allow-minimize`、`allow-toggle-maximize`、`allow-close`）。
+- **完整窗口边缘缩放**：无边框窗口无法依赖系统边框拖拽，因此大窗在四边/四角渲染了 8 个透明 `.resize-handle` 热区，按下后调用 `startResizeDragging('North'|'SouthEast'|…)` 实现鼠标缩放；小窗不显示这些热区。
 - 正常启动（开始菜单 / 桌面快捷方式 / 无 APK 参数）默认仍是完整窗口。
 
 ### 安装
@@ -83,12 +88,15 @@
   - 同时显示设备型号、Android 版本、API、安装包版本与设备已装版本（版本名 + versionCode）。
   - 读取结果与选中设备/安装包/刷新 tick 绑定，不会每次设备轮询都重复 dumpsys。
   - 设备 API 低于 `minSdk` 时禁用安装并提示；成功后刷新比对结果。
-- **流式会话安装（默认路径）**：
+- **设备暂存会话安装（默认路径）**：
   1. `pm install-create -r -t [-d] -S <总字节>` → 解析 `Success: created install session [id]`。
-  2. 对 base 与每个 split：`pm install-write -S <字节数> <session> <base.apk|split_i.apk> -`，APK 文件分块（64 KiB）写入 adb 子进程 stdin；每写完一块累计字节并发出 `install-state { status:"installing", percent, stage:"upload", message:"正在传输安装数据… x / total" }`，进度 0–85%。
-  3. `pm install-commit <session>`：先发 `percent=90, stage:"commit"`（界面显示「完成中」）；成功后 `percent=100, status:"success"`。
-  4. 取消：写入循环与等待循环都监听 `CancellationToken`；取消后结束 adb 子进程并尽力 `pm install-abandon <session>`，状态「已取消安装」。
-  5. 每一步的 stdout/stderr 仍逐行进入日志区（`install-log`）。
+  2. 在设备上创建本次会话的暂存目录 `/data/local/tmp/apk-installer-rs-<session>/`。
+  3. 对 base 与每个 split：`adb -s <serial> push <本地 apk> <设备暂存路径>` 走 adb sync 协议（二进制安全，真机哈希一致）；推送期间每 ~85ms 执行 `adb shell stat -c %s <设备暂存路径>` 读取设备端已落盘字节，累计后发出 `install-state { status:"installing", percent, stage:"upload", message:"正在传输安装数据… x / total" }`，进度 0–85%。实测 12.2 MB 的 F-Droid 推送期间设备端大小从 0 持续增长到 12.2 MB。
+  4. 推完一个文件后执行 `pm install-write -S <字节数> <session> <base.apk|split_i.apk> <设备暂存路径>`（由设备端 `pm` 读取已推送的文件，不再通过 `adb shell` stdin 传二进制）。
+  5. 所有文件写完后 `pm install-commit <session>`：先发 `percent=90, stage:"commit"`（界面显示「完成中」）；成功后 `percent=100, status:"success"`。
+  6. 无论成功、失败还是取消，都尽力 `rm -rf` 删除设备暂存目录；取消时结束 `adb push` 子进程并 `pm install-abandon <session>`，状态「已取消安装」。
+  - 每一步的 stdout/stderr 仍逐行进入日志区（`install-log`）。
+  - **为什么不用 `pm install-write … -` + stdin 流式写？** v0.3 曾用 `adb shell pm install-write … -` 从 stdin 喂 APK。在 Windows 上 `adb.exe shell` 的 stdin 转发对二进制/大流量不可靠：实测 12.2 MB 数据经 `adb shell cat > 文件` 只到达 1135 字节；`pm install-write -` 虽打印 `Success: streamed 12774751 bytes`，但提交时报 `INSTALL_PARSE_FAILED_NOT_APK`，并且最后一块 WriteFile 常收到 `os error 232（管道正在被关闭）`。改为 `adb push` 到设备端 + `stat` 轮询进度后，真机 F-Droid（12,774,751 bytes）安装成功、设备端 `versionCode=2000053 / versionName=2.0.3`，用户提供的追风 APK（3,532,089 bytes，versionCode 17980）覆盖重装成功、`lastUpdateTime` 更新，均无残留暂存目录。
 - **回退路径**：`pm install-create` 不受支持或握手失败时自动改为 `adb install -r [-d] -t <apk>` 或 `adb install-multiple …`，读取其输出流并解析 `[ xx%]` 行；没有百分比行时为不确定进度条，成功时 100%。
 - **装后动作**：成功后按设置延迟 1 秒 `am start -n pkg/activity` 启动应用；若开启「启动后关闭安装器」再等 5 秒自动退出（可在设置关闭）。
 - **在线安装**：输入 `http(s)` 链接 → 流式下载（进度 / 速度 / 百分比）→ 解析 → 同一安装流程。
@@ -140,10 +148,10 @@
 
 ## 🚀 快速开始
 
-### 使用发行包（v0.3.0）
+### 使用发行包（v0.4.0）
 1. 在 [Releases](https://github.com/Sohoad/APK-Installer-RS/releases/latest) 下载：
-   - **便携版** `APK-Installer-RS-v0.3.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
-   - **NSIS 安装包** `APK.Installer.RS_0.3.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
+   - **便携版** `APK-Installer-RS-v0.4.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
+   - **NSIS 安装包** `APK.Installer.RS_0.4.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
    - 校验值见 `SHA256SUMS.txt`（GitHub 会把上传文件名中的空格换成点）。
 2. 需要 **WebView2 Runtime**（Windows 11 自带；Windows 10 一般已随 Edge 安装）。
 3. 需要 **Android platform-tools（adb）**：应用自动探测；找不到时在「设置 → ADB 工具」下载或手动选择 `adb.exe`。
@@ -171,7 +179,7 @@ cargo build --release --features custom-protocol
 
 # 安装包（含文件关联 hooks，需 NSIS，由 Tauri CLI 自动准备）：
 npx tauri build --bundles nsis
-# 产物：target\release\bundle\nsis\APK Installer RS_0.3.0_x64-setup.exe
+# 产物：target\release\bundle\nsis\APK Installer RS_0.4.0_x64-setup.exe
 ```
 
 开发模式：`npm run dev`（终端 A，Vite :1420）+ `npm run tauri dev`（终端 B）。若 1420 端口被系统保留（`EACCES`），同步修改 `vite.config.ts` 的 `server.port` 与 `src-tauri/tauri.conf.json` 的 `build.devUrl`。
@@ -192,18 +200,19 @@ apk-installer-rs/
 │  ├─ nsis/hooks.nsh              # 安装/卸载时注册、清理用户级文件关联
 │  ├─ capabilities/default.json
 │  └─ src/
-│     ├─ main.rs                  # 入口、单实例转发、文件/命令行打开、小窗↔完整窗口尺寸切换、命令注册
+│     ├─ main.rs                  # 入口、单实例转发、文件/命令行打开、小窗↔完整窗口尺寸切换、隐藏窗口 ui_ready 显示兜底、命令注册
 │     ├─ config.rs                # AppConfig / SavedDevice（%APPDATA%）
 │     ├─ adb.rs                   # adb 封装：devices/mdns/connect/pair/install/installed_package(Result)
 │     ├─ suggest.rs               # IP 候选与推测 + 单测、ARP/网卡采集
 │     ├─ state.rs                 # AppState、快照、记录↔设备匹配（含 mDNS 映射）
 │     ├─ monitor.rs               # 设备轮询、详情缓存、mDNS/ARP、自动重连退避、快照推送
-│     ├─ commands.rs              # Tauri 命令；安装编排：会话流式 + 回退 + 进度事件
+│     ├─ commands.rs              # Tauri 命令；安装编排：设备暂存会话（push+stat 轮询） + 回退 + 进度事件；窗口模式/高度/显示命令
 │     ├─ win_assoc.rs             # 用户级文件关联注册/解除/状态（winreg + AssocQueryStringW）
 │     └─ logger.rs
 ├─ src/                           # React + TypeScript
-│  ├─ App.tsx                     # 外壳、事件订阅、主题、拖拽、Toast、apk-inspected 跳安装页
-│  ├─ pages/InstallPage.tsx       # 完整窗口安装页 + 简约小窗视图（共用安装状态）、版本比对、Xposed、进度
+│  ├─ App.tsx                     # 外壳（自绘标题栏 + shell-body）、事件订阅、ui_ready 显示握手、主题、拖拽、Toast、完整窗口缩放热区
+│  ├─ components/TitleBar.tsx     # 自绘无边框标题栏：拖动、双击最大化/展开、最小化/最大化/关闭
+│  ├─ pages/InstallPage.tsx       # 完整窗口安装页 + 简约小窗视图（共用安装状态）、自动贴合高度、整窗拖动、版本比对、Xposed、进度
 │  ├─ pages/DevicesPage.tsx       # 设备、无线记录、mDNS
 │  ├─ pages/SettingsPage.tsx      # 外观、行为、设备、文件关联、ADB、关于
 │  ├─ components/…                # Icon、Switch、Modal、SuggestInput、EndpointFields、AddDeviceModal、RecordCard
@@ -213,7 +222,7 @@ apk-installer-rs/
 └─ docs/screenshots/
 ```
 
-### 安装数据流（v0.2）
+### 安装数据流（v0.4）
 ```
 前端点击安装
   └─ install_apk(serial)
@@ -223,13 +232,16 @@ apk-installer-rs/
             adb shell pm install-create -r -t [-d] -S total
             ├─ 失败/不支持 → SessionAttempt::Unsupported → install_via_stream（adb install [-d]）
             └─ 成功 → 取 session id
+                mkdir -p /data/local/tmp/apk-installer-rs-<session>
                 对 base+各 split：
-                  adb -s S shell pm install-write -S size session name -   （stdin 管道写 APK）
-                  写块 → percent = written/total * 85, stage="upload"（节流到整数变化）
-                  取消/写错 → kill 子进程 + pm install-abandon
-                  exit 0 + 输出 Success → 下一个文件
+                  adb -s S push <本地 apk> /data/local/tmp/apk-installer-rs-<session>/<name>
+                  同时每 ~85ms: adb shell stat -c %s <设备路径> → 已传输字节
+                  percent = (已完成文件 + 当前设备端大小)/total * 85, stage="upload"
+                  取消/失败 → kill adb push + rm -rf 暂存目录 + pm install-abandon
+                  push exit 0 → adb shell pm install-write -S size session name <设备路径>
+                  输出 Success → 下一个文件；失败 → 清理 + abandon
                 adb shell pm install-commit session （percent=90, stage="commit"）
-                输出 Success → 成功；否则 Failure → 错误消息
+                输出 Success → 成功；否则 Failure → 错误消息；rm -rf 设备暂存目录
        4. 发 install-state {success, percent:100, stage:"done"}；失败/取消则清空百分比
        5. 成功且 auto_open_app：1s 后 am start；ok 且 close_after_launch：5s 后退出
 ```
@@ -244,21 +256,21 @@ apk-installer-rs/
 - 有任一信号即返回 `xposed` 对象；普通应用返回 `null`。
 
 ### Tauri 命令（v0.2 新增以 ★ 标注）
-`get_snapshot`、`get_config`、`get_current_apk`、`refresh_devices`、`update_preferences`、`set_last_device`、`set_adb_path`、`download_platform_tools`、`app_meta`、`suggest_ip`、`pick_apk_file`、`pick_adb_file`、`inspect_apk`、`download_apk`、`get_installed_package`（读取失败返回错误）、`install_apk`（流式进度/取消/降级）、`cancel_install`、`launch_app`、`pair_device`、`update_record`、`set_record_auto`、`delete_record`、`record_connect`、`record_disconnect`、`connect_manual`、`remember_device`、`open_logs_folder`、`open_config_folder`、`open_url`、`reveal_apk_folder`、`quit_app`、★`get_file_association`、★`register_file_association`、★`unregister_file_association`、★`get_launch_mode`、★`set_window_mode`。
+`get_snapshot`、`get_config`、`get_current_apk`、`refresh_devices`、`update_preferences`、`set_last_device`、`set_adb_path`、`download_platform_tools`、`app_meta`、`suggest_ip`、`pick_apk_file`、`pick_adb_file`、`inspect_apk`、`download_apk`、`get_installed_package`（读取失败返回错误）、`install_apk`（真实进度/取消/降级）、`cancel_install`、`launch_app`、`pair_device`、`update_record`、`set_record_auto`、`delete_record`、`record_connect`、`record_disconnect`、`connect_manual`、`remember_device`、`open_logs_folder`、`open_config_folder`、`open_url`、`reveal_apk_folder`、`quit_app`、★`get_file_association`、★`register_file_association`、★`unregister_file_association`、★`get_launch_mode`、★`set_window_mode`、★`set_compact_height`、★`ui_ready`。
 
 窗口相关事件：`compact-requested`（第二实例 / 打开请求，前端立即切小窗）、`apk-external-open { ApkInfo }`（CLI/文件关联/第二实例解析完成，前端载入新包并切小窗）；应用内选择/拖拽/URL 下载只发 `apk-inspected`，不会强制把小窗打开（正常完整窗口内选择文件保持完整窗口）。
 
 ---
 
-## 🧪 测试与验证（v0.3.0）
+## 🧪 测试与验证（v0.4.0）
 
-- **小窗 / 完整窗口（v0.3，debug 构建，WebView2 CDP 实测）**：
-  - 带 F-Droid.apk 参数首次启动：`innerWidth×innerHeight = 480×600`，`.compact-shell` 存在，侧边栏 `display:none`，顶栏「展开完整窗口」，应用名 F-Droid，三行对照（Fake_Phone · 未安装），主按钮「安装」。
-  - 点「展开完整窗口」→ `1120×740`，小窗消失、侧边栏 `display:flex`、完整安装页显示 F-Droid；点完整页「小窗」→ 回到 `480×600`、`.compact-shell` 重新显示，应用仍为 F-Droid（无重新解析）。
-  - 不带参数正常启动 → `1120×740` 完整窗口、非 compact。
-  - 完整窗口运行中，从命令行启动第二实例并传入 F-Droid.apk → 第二进程退出，现有窗口自动变为 `480×600` 小窗并显示 F-Droid；再以第二实例传入 NormalDemo.apk → 仍为 `480×600` 小窗，内容切到「普通演示应用 v2.1.0 (7)」。
-  - 小窗内安装 F-Droid（假 adb 慢速写入 12ms/块）：实测 `scrollHeight = clientHeight = 600`（无溢出）；进度 `40% · 正在传输安装数据… 5.8 MB / 12.2 MB` → `68% · 9.8 MB / 12.2 MB` → `100% · 成功`；按钮「取消安装」→ 成功后「安装」「启动应用」；成功状态同样无滚动溢出。截图 `compact-window.png`、`compact-progress.png`。
-  - 安装中切换窗口：小窗 12% → 点「展开完整窗口」→ 完整窗口 23%（正在传输 3.3 MB / 12.2 MB，标题「正在安装 F-Droid」，取消安装可用）→ 点「小窗」→ 小窗 34%（4.9 MB / 12.2 MB，取消安装）→ 点取消 → 小窗显示「已取消 / 已取消安装」、按钮恢复「安装」，日志 `abandon install session 1001: ok=true Success`。证明窗口切换不丢安装状态。
+- **四项反馈问题的回归验证（v0.4，debug + release，WebView2 CDP / 真实 M098FE）**：
+  - **问题 1（真机安装失败）**：用用户截图中的追风 APK（`Zephyr-v26.12.24-0941_release_17980.apk`，3,532,089 bytes）在真实 M098FE 上点「重新安装」→ 小窗进度 `0% · 准备中` → `90% · 完成中` → `100% · 成功`，成功提示「追风 已安装到 M098FE。」；设备 `dumpsys package xdc.sohoad.zephyr.app` 确认 `versionCode=17980 versionName=26.12.24-0941`、`lastUpdateTime=2026-12-24 11:25:22`（已更新），`/data/local/tmp/apk-installer-rs-*` 无残留。另在真机安装 F-Droid（12.2 MB）验证长传输：进度采样 `0% → 8% → 14% → 23% → 31% → 49% → 60% → 85% → 90% · 完成中 → 100% · 成功`，设备确认 `versionCode=2000053 versionName=2.0.3`；随后已用 `adb uninstall org.fdroid.fdroid` 卸载测试包。根因与修复见上文「设备暂存会话安装」。
+  - **问题 2（小窗下方大片空白）**：小窗改为内容自适应高度。实测 `innerHeight / .compact-shell 高度 / scrollHeight / clientHeight`：安装前 `381 / 343 / 381 / 381`、安装中（40%，5.8 MB / 12.2 MB）`430 / 391 / 430 / 430`、成功 `470 / 431 / 470 / 470`；`.compact-foot` 底边位于 371 / 419 / 459（即窗口底部内边距处），无空白无滚动条。截图更新为 960×762 与 960×860（2× 缩放）。
+  - **问题 3（打开 APK 先闪大窗口）**：`tauri.conf.json` 主窗口 `visible:false`、`decorations:false`。带 APK 启动日志顺序：`cli inspected org.fdroid.fdroid` → `adb ready` → `main window shown (ui_ready)`；后端在隐藏状态先调整到小窗尺寸，前端首帧与自动高度完成才 `ui_ready` 显示。CDP 查询最终 `innerWidth×innerHeight = 480×381`、`visible=true`，不再先显示 1120×740。
+  - **问题 4（自绘标题栏 / 窗口控制 / 拖动）**：小窗与大窗标题栏均为自绘（`.titlebar.compact` / `.titlebar`），无系统标题栏。实测点击小窗最大化按钮 → 窗口变 `1120×740` 完整界面（标题栏变 `titlebar `，按钮 aria-label 变为「最小化 / 最大化或还原 / 关闭」）；点最大化/还原 → `is_maximized=true`、尺寸 1536×960（屏幕最大化）；再点还原 → `1120×740`、`is_maximized=false`；点最小化 → `plugin:window|is_minimized=true`；点关闭 → 进程退出。大窗存在 8 个 `.resize-handle`（四边四角 `startResizeDragging`）；小窗 `.compact-shell` 的非交互区域绑定了整窗 `startDragging()`。权限已通过 `capabilities/default.json` 授予，窗口控制调用均成功。
+- **正常启动 / 小窗切换回归**：不带参数启动 → `innerWidth×innerHeight = 1120×740`、标题栏「APK 安装器 · Rust 复刻版」+ 三个窗口按钮、侧边栏 `display:flex`、页面标题「安装应用」、8 个缩放热区；带 APK 参数启动为 `480×381` 小窗；小窗点「展开完整窗口」→ `1120×740`；完整安装页「小窗」→ 回小窗并重新贴合高度；带 APK 参数时日志 `window mode -> full/compact` 正常记录。
+- **假 adb 推送安装（v0.4，F-Droid 12.2 MB，块间 12ms 延迟）**：小窗进度采样 `5% → 15% → 27% → 37% → 48% → 58% → 69% → 79% → 90% · 完成中 → 100% · 成功`，消息 `正在传输安装数据… 800 KB / 12.2 MB` …；小窗高度 430（安装中）→ 470（成功），无溢出；假设备暂存目录清空。慢速 25ms 延迟下在 13% 点取消 → `已取消 / 已取消安装`、按钮恢复「安装」、`abandon install session 1001: ok=true Success`、假暂存目录清空。
 - **单元测试**：`cargo test -p apk-installer-rs suggest::tests` → 8/8 通过。
 - **APK 解析回归**：F-Droid 2.0.3（12,774,751 bytes）解析：F-Droid / org.fdroid.fdroid / 2.0.3 (2000053) / minSdk 24 / targetSdk 37 / 4 个 ABI / 31 项权限 / 图标 8.3 KB data URL / `xposed: none` —— 与 `aapt dump badging` 一致。
 - **Xposed 检测（aapt 构造的三份测试 APK）**：
@@ -270,11 +282,14 @@ apk-installer-rs/
   - 已装 2.0.3 (2000053) → 「版本相同」，提示「版本相同，可重新安装」，按钮「重新安装」。
   - 已装 2.1.0 (2000100) → 「安装包低 47 个 versionCode / 设备版本更高」，提示「设备上的版本更高，将降级安装」，按钮「降级安装」。
   - 真实设备 M098FE（Android 17 / API 37）上对 F-Droid 显示「设备上未安装此应用 → 安装」；对 `com.example.xposeddemo` 同样显示未安装（仅查询，未安装任何测试包）。
-- **流式安装进度（假 adb 模拟慢速接收，F-Droid 12.2 MB）**：采样到进度条 `3% → 20% → 37% → 54% → 70% → 85% → 100% · 成功`，传输消息 `正在传输安装数据… 5.8 MB / 12.2 MB`（截图 40% 时 5.8 MB / 12.2 MB）；日志 `Success: created install session [1001]` → `Success: streamed 12774751 bytes` → `Success`；完成后 1 秒自动 `am start org.fdroid.MainActivity`（ok=true），5 秒后自动退出（日志 `auto closing installer after launch`，进程已退出）。
-- **降级参数**：假 adb 叠加已装 2.1.0 (2000100) 时安装 F-Droid，argv 追踪确认 `pm install-create -r -t -d -S 12774751`、`pm install-write -S 12774751 1001 base.apk -`、`pm install-commit 1001`，安装成功。
-- **取消安装**：慢速写入中在 6% 时点取消 → UI「已取消安装」，日志 `abandon install session 1001: ok=true Success`，按钮恢复可点。
+- **自动启动/自动退出（假 adb）**：v0.2/v0.3 验证完成的逻辑保持：成功后 1 秒 `am start org.fdroid.MainActivity`（ok=true），5 秒后自动退出（日志 `auto closing installer after launch`，进程已退出）。v0.4 的假 adb 推送流程下验证了安装成功、进度更新、成功状态与暂存清理；取消/降级参数见下方。
+- **降级参数（v0.4 实测）**：假 adb 叠加已装 2.1.0 (2000100) 时安装 F-Droid，界面显示「设备版本更高，将降级安装」与按钮「降级安装」；argv 追踪确认 `pm install-create -r -t -d -S 12774751`、`adb -s fake-5554 push <本地 F-Droid.apk> /data/local/tmp/apk-installer-rs-1001/base.apk`、`pm install-write -S 12774751 1001 base.apk /data/local/tmp/apk-installer-rs-1001/base.apk`、`pm install-commit 1001`，最终 `100% · 成功`。
+- **取消安装**：v0.4 假 adb 慢速推送中在 13% 取消 → UI「已取消安装」、`abandon install session 1001: ok=true Success`、暂存清理完成，按钮恢复可点。
 - **回退路径**：假 adb 令 `pm install-create` 返回 `Error: Unknown option: -S` → 日志显示 fallback → `Performing Streamed Install / [ 42%] / [100%] / Success` → 安装完成、可启动应用。
-- **真实设备上的会话命令**：仅在真机执行 `adb shell pm install-create -r -t -S 1` → `Success: created install session [1098818436]`，随即 `pm install-abandon 1098818436` → `Success`；未在真实手机上写入或安装任何 APK（完整写入/提交由假 adb 验证，逻辑相同）。
+- **真实设备上的完整安装（v0.4）**：在用户已连接的 M098FE 上完成端到端真机安装：
+  - F-Droid 2.0.3（`org.fdroid.fdroid`，12,774,751 bytes）：安装会话 83268356，日志 `install session 83268356 created: 1 file(s), 12774751 bytes, downgrade=false` → `install org.fdroid.fdroid to adb-87fbd165-UfRctd._adb-tls-connect._tcp: ok (安装成功)`；设备确认 `versionCode=2000053 versionName=2.0.3`、暂存目录已清理；测试后已卸载 F-Droid。
+  - 追风（`xdc.sohoad.zephyr.app`，用户截图中的 `Zephyr-v26.12.24-0941_release_17980.apk`，3,532,089 bytes，设备原已安装同版本）：安装会话 1577818733，日志 `... ok (安装成功)`；设备 `lastUpdateTime` 更新为 2026-12-24 11:25:22。
+  - 失败复现（修复前旧流程）：真机上 `pm install-write -` 打印 `Success: streamed 12774751 bytes` 后写管道报 `os error 232`；接受子进程成功后 commit 报 `INSTALL_PARSE_FAILED_NOT_APK`；独立测试 `adb shell cat > 文件` 只收到 1135/12,774,751 字节。改为 push+stat 轮询后上述两次真机安装均成功。
 - **文件关联**：
   - 在应用设置页点击「关联到本应用」→ 状态显示「已注册为可选打开方式」，四个扩展名亮起；注册表 `HKCU\Software\Classes\APKInstallerRS\shell\open\command` 指向本应用 exe；`Applications\apk-installer-rs.exe\SupportedTypes` 四项齐全。
   - 本机 Androws 模拟器持续占用 `.apk/.apks/.xapk` 的 HKCU 默认值为 `Androws.apk`（`.apkm` 为我们），`AssocQueryStringW` 对 `.apk` 返回空 → UI 如实显示「当前默认 未指定」，并给出右键「打开方式」指引，不篡改 UserChoice。
@@ -284,8 +299,8 @@ apk-installer-rs/
 
 ### 开发用假 adb
 `scripts/dev/fake_adb.rs`（编译到 `scripts/dev/adb.exe`，仅开发测试，不随发行包发布）：
-- 模拟 `version / devices / mdns / getprop / dumpsys package / pm install-create|write|commit|abandon / am start / adb install`。
-- 环境变量：`FAKE_ADB_INSTALLED_VC`、`FAKE_ADB_INSTALLED_VN`（模拟已装版本）、`FAKE_ADB_NO_SESSION=1`（回退路径）、`FAKE_ADB_WRITE_DELAY_MS`（慢速上传，观察进度/取消）、`FAKE_ADB_ARGV_LOG`（记录 argv，验证 `-d`）。
+- 模拟 `version / devices / mdns / getprop / dumpsys package / adb push（分块写入 %TEMP%\\fake_adb_stage 模拟设备端落盘）/ shell stat -c %s / mkdir -p / rm -rf / pm install-create|write|commit|abandon / am start / adb install`。
+- 环境变量：`FAKE_ADB_INSTALLED_VC`、`FAKE_ADB_INSTALLED_VN`（模拟已装版本）、`FAKE_ADB_NO_SESSION=1`（回退路径）、`FAKE_ADB_WRITE_DELAY_MS`（push 分块延迟，观察进度/取消）、`FAKE_ADB_ARGV_LOG`（记录 argv，验证 `-d`）。
 ```powershell
 rustc scripts\dev\fake_adb.rs -o scripts\dev\adb.exe
 # 临时将 %APPDATA%\ApkInstallerRs\config.json 的 adbPath 指向该 adb.exe，测试后恢复
@@ -296,8 +311,9 @@ rustc scripts\dev\fake_adb.rs -o scripts\dev\adb.exe
 ## ⚠️ 已知限制与后续路线
 - 仅构建/验证 Windows x64；需 WebView2 Runtime。
 - 依赖外部 `adb.exe`；多版本 adb 共存时可能互相重启 server。
-- **安装进度**：百分比为 APK 字节经 stdin 写入设备的实测进度（0–85%），`pm install-commit` 阶段固定显示 90% 直到完成（系统内部优化/校验没有可用的进度 API）；回退 `adb install` 时只有在 adb 输出 `[ xx%]` 时才有百分比，否则为不确定进度条。
-- 流式会话在真实手机上仅验证了 `install-create` 与 `install-abandon` 命令格式；完整 `install-write/commit` 的真机安装未在发布前执行（避免改动用户设备），由假 adb 做端到端验证；旧版 Android / 特殊 ROM 若不支持会话会自动回退 `adb install`。
+- **安装进度**：百分比为 `adb push` 期间轮询设备端暂存文件大小得到的实测进度（0–85%），`pm install-write` 与 `pm install-commit` 阶段分别保持当前百分比与固定 90% 直到完成（系统内部校验/优化没有可用的进度 API）；回退 `adb install` 时只有在 adb 输出 `[ xx%]` 时才有百分比，否则为不确定进度条。
+- 会话安装需要设备允许向 `/data/local/tmp` 写入暂存文件（标准 adb shell 均可）；若设备不支持 `pm install-create` 会自动回退 `adb install`。完整写入/提交已在真实 M098FE（Android 17）上验证成功（F-Droid 全新安装、追风同版本覆盖重装）；更旧 Android / 特殊 ROM 仍由回退路径兜底。
+- **窗口外观**：系统标题栏已关闭，由应用自绘；因此不提供 Windows 11 系统标题栏的 Snap Layouts 悬停菜单，最大化/还原请用自绘按钮或双击标题栏。小窗宽度固定 480、高度自动贴合内容（320–900 夹取），不能手动拖边缩放；完整窗口（1120×740，最小 920×620）可通过四边/四角透明热区或最大化按钮调整大小。
 - 取消安装为结束 adb 子进程并尽力 `pm install-abandon`；若取消发生在 commit 阶段，系统可能已开始提交，最终以设备安装结果为准。
 - **Xposed 检测**基于标准 `xposedmodule` / `xposedscope` / `assets/xposed_init` 元数据；不支持解析被刻意混淆/运行时动态注册的模块；不检测 Magisk/Zygisk/KernelSU 模块（它们是 zip 包而非 APK）。
 - **文件关联**：只写 `HKCU`；Windows 10/11 `UserChoice` 受系统保护，其他应用（如 Androws）可能占用或持续重置默认值——此时本应用注册为「打开方式」可选应用，首次默认需用户在右键「打开方式」或系统默认应用中确认一次。`.apk` 以外的扩展名（.apks/.xapk/.apkm）用户直接双击通常由压缩软件打开，右键「打开方式」可强制用本应用。
@@ -309,3 +325,4 @@ rustc scripts\dev\fake_adb.rs -o scripts\dev\adb.exe
 - **GPL-3.0-or-later**（与原项目 GPL-3.0 兼容），见 `LICENSE`。
 - 设计与功能蓝本：**Paving Base / APK-Installer** 及贡献者；Rust 实现、AXML/ARSC 解析器、Tauri 前后端为本仓库新写。
 - 感谢 Android platform-tools（adb）、Tauri、React、Rust 社区；Xposed 模块元数据约定来自 Xposed / LSPosed 开源生态。
+

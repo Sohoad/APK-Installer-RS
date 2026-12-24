@@ -1,6 +1,6 @@
 # APK 安装器 · APK Installer RS
 
-> 原创 Windows 桌面 APK 安装器（v0.4.2）· Tauri v2 + React + 纯 Rust APK 解析与安装后端。
+> Windows 桌面 APK 安装器（v0.4.2）· Tauri v2 + React + 纯 Rust APK 解析与安装后端。
 > 项目主页：https://github.com/Sohoad/APK-Installer-RS
 
 把 `.apk` / `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。原生 Fluent / WinUI 风格界面，APK 解析、设备管理与安装流水线全部由 Rust 后端实现：
@@ -326,5 +326,5 @@ rustc scripts\dev\fake_adb.rs -o scripts\dev\adb.exe
 
 ## 📄 许可与致谢
 - **GPL-3.0-or-later**，见 `LICENSE`。
-- 本项目为原创实现：Rust 后端、AXML / ARSC 解析器、Tauri + React 前后端与界面设计均在本仓库完成（https://github.com/Sohoad/APK-Installer-RS）。
+- 本项目实现方式：Rust 后端、AXML / ARSC 解析器、Tauri + React 前后端与界面设计均在本仓库完成（https://github.com/Sohoad/APK-Installer-RS）。
 - 感谢 Android platform-tools（adb）、Tauri、React、Rust 社区；Xposed 模块元数据约定来自 Xposed / LSPosed 开源生态。

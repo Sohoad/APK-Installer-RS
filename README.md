@@ -74,16 +74,22 @@
 
 ## 📸 截图
 
-> 由测试脚本通过 WebView2 DevTools 协议抓取，见 `docs/screenshots/`。
+由测试脚本通过 WebView2 DevTools 协议从本应用窗口直接抓取：
 
-（见该目录下的 `install-page.png`、`devices-page.png`、`add-device-suggestions.png`。）
+![安装页](docs/screenshots/install-page.png)
+
+![设备页](docs/screenshots/devices-page.png)
+
+![输入 IP 时的自动推测](docs/screenshots/add-device-suggestions.png)
+
+![设置页](docs/screenshots/settings-page.png)
 
 ---
 
 ## 🚀 快速开始
 
 ### 使用发行包
-1. 下载 `APK-Installer-RS-v0.1.0-win-x64.zip`（便携版，解压即用）或 `APK Installer RS_0.1.0_x64-setup.exe`（NSIS 安装包，如已发布）。
+1. 在 [Releases](https://github.com/Sohoad/APK-Installer-RS/releases/tag/v0.1.0) 下载 `APK-Installer-RS-v0.1.0-win-x64.zip`（便携版，解压即用）或 `APK.Installer.RS_0.1.0_x64-setup.exe`（NSIS 安装包；GitHub 会把文件名中的空格换成点）。校验值见同页 `SHA256SUMS.txt`。
 2. 需要 **WebView2 Runtime**（Windows 11 自带；Windows 10 一般已随 Edge 安装）。
 3. 需要 **Android platform-tools（adb）**：应用会自动探测常见路径；找不到时可在「设置 → ADB 工具 → 下载 platform-tools」或手动选择 `adb.exe`。
 4. 手机开启「开发者选项 → USB 调试」或「无线调试」，连接后即可安装。

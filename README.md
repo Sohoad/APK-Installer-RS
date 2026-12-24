@@ -1,6 +1,6 @@
 # APK 安装器 · Rust 复刻版
 
-> [Paving-Base/APK-Installer](https://github.com/Paving-Base/APK-Installer) 的 Rust 重写版本（v0.4.0）。
+> [Paving-Base/APK-Installer](https://github.com/Paving-Base/APK-Installer) 的 Rust 重写版本（v0.4.1）。
 > Windows 桌面应用 · Tauri v2 + React + 纯 Rust APK 解析与安装后端。
 
 把 `.apk` / `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。界面沿用原版的 Fluent / WinUI 风格，核心全部重写为 Rust，并按需求取舍：
@@ -10,7 +10,7 @@
 - **双击 APK 打开默认是简约小窗（高度随内容自适应，无下方空白）**：通过文件关联 / 命令行 / 再次双击 APK 打开时，窗口隐藏启动、解析完成并排版好之后才显示为简约小窗（不会先闪一下大窗口）；小窗只显示应用摘要、设备版本比对、结论、安装按钮与进度，高度由内容决定（初始约 480×381，安装中约 480×430，成功后约 480×470）。右上角有「展开完整窗口」按钮一键切到完整应用界面；完整窗口安装页也有「小窗」按钮切回。切换窗口模式时安装任务、进度与日志状态保持不变。正常启动应用（不带 APK 参数）仍是完整窗口。
 - **自绘无边框标题栏（大窗、小窗一致）**：关闭系统标题栏（`decorations: false`），由应用自绘标题栏：应用图标/名称、最小化、最大化/还原（小窗时为展开完整窗口）、关闭；标题栏可拖动、双击最大化/展开。小窗内所有非交互区域（文字、卡片、空白处）均可按住拖动整个窗口；完整窗口四边与四角有透明拖拽热区可调整大小。
 - **安装界面简约**：只保留图标、应用名、包名、版本（versionName + versionCode）、大小与 minSdk；权限、特性、ABI、分包、Xposed 作用域等全部收进「详情」。
-- **安装前与当前设备比对**：读取设备上该包的安装状态与版本，区分「未安装 / 可更新 / 版本相同 / 设备版本更高（将降级）」；显示已装版本名、versionCode 与差值；降级安装自动追加 `adb -d`。
+- **安装前与当前设备比对（同时看 versionCode 与 versionName）**：读取设备上该包的安装状态与版本，区分「未安装 / 可更新 / 版本相同 / 设备版本更高或更新（将降级）」；versionCode 不同时以 versionCode 为准，**versionCode 相同时按 versionName 自然比较**（数字段按大整数比较，如 `v26.12.24-1129` 比 `v26.12.23-1350` 新，即使两者 versionCode 都是 17980）——此时判定为可更新并显示「更新」按钮，而不是「版本相同 / 重新安装」。降级安装自动追加 `adb -d`。
 - **识别 Xposed / LSPosed 模块**：解析 `xposedmodule`、`xposeddescription`、`xposedminversion`、`xposedscope`（含 `@array` 资源作用域）与 `assets/xposed_init`；兼容旧版仅 `xposed_init` 的模块；界面显示模块徽标与摘要，详情里列出作用域包名与初始化入口类。
 - **安装显示实时进度（真机验证）**：采用设备暂存会话 `pm install-create` → `adb push` 到设备 `/data/local/tmp/apk-installer-rs-<session>/`（同时轮询设备端文件大小 `stat -c %s` 得到真实已传输字节）→ `pm install-write -S <size> <session> <name> <设备端路径>` → `pm install-commit`。进度条显示设备实际收到的百分比与大小（如 `41% · 正在传输安装数据… 5.9 MB / 12.2 MB`），提交阶段显示「完成中」，成功到 100%；真机（M098FE）实测安装 F-Droid 与重装追风均成功。设备不支持会话安装时自动回退到 `adb install` / `install-multiple`，并解析其 `[ xx%]` 行（没有百分比时显示不确定进度条）。支持中途取消（结束推送子进程、清理设备暂存并 `pm install-abandon`）。
 - **自动探测已连接的设备**：每 1.8 秒刷新 ADB 设备列表；显示型号、厂商、Android 版本、API 与在线/离线/未授权状态；USB、无线（mDNS）、模拟器统一展示。
@@ -30,6 +30,12 @@
 ![小窗内的安装进度](docs/screenshots/compact-progress.png)
 
 > 小窗截图使用假 adb（`Fake_Phone`）验证；宽度固定 480，高度随内容自适应：安装前 381（截图 960×762）、安装中 430（截图 960×860），2× 缩放。
+
+**版本号相同但版本名更新：判定为升级（「更新」）**
+
+![版本名升级识别](docs/screenshots/version-name-upgrade.png)
+
+> 安装包 `v26.12.24-1129`（versionCode 17980）对比设备已装 `v26.12.23-1350`（versionCode 17980）：versionCode 相同，按版本名自然比较判定安装包更新 → 徽标「可更新」、结论「版本名较新：v26.12.23-1350 → v26.12.24-1129（versionCode 相同 17980），保留数据升级」、按钮「更新」。
 
 **安装页（简约信息 + 设备版本比对 + Xposed 模块徽标）**
 
@@ -82,10 +88,13 @@
   |---|---|---|
   | `dumpsys package` 报找不到包 | 未安装 | 「安装」全新安装 |
   | 已装 versionCode **低于** 安装包 | 可更新（显示差值） | 「更新」`-r -t` 覆盖升级并保留数据 |
-  | 已装 versionCode **等于** 安装包 | 版本相同 | 「重新安装」覆盖安装并保留数据 |
+  | 已装 versionCode **等于** 安装包，且安装包 versionName **更新** | 可更新（版本名较新） | 「更新」`-r -t` 覆盖升级并保留数据 |
+  | 已装 versionCode **等于** 安装包，且安装包 versionName **更旧** | 设备版本更新，将降级 | 「降级安装」追加 `-d`（允许降级，保留数据；个别系统/签名限制可能失败） |
+  | 已装 versionCode **等于** 安装包，且 versionName 相同（或设备未返回版本名） | 版本相同 | 「重新安装」覆盖安装并保留数据 |
   | 已装 versionCode **高于** 安装包 | 设备版本更高，将降级 | 「降级安装」追加 `-d`（允许降级，保留数据；个别系统/签名限制可能失败） |
   | 读取失败/设备离线 | 未知 / 等待设备 | 提示具体原因；读取失败时仍可尝试安装，以设备返回为准 |
   - 同时显示设备型号、Android 版本、API、安装包版本与设备已装版本（版本名 + versionCode）。
+  - 版本名比较实现于 `src/lib/version.ts`：`compareAppVersions` 先比 versionCode，相等再比 versionName；`compareVersionNames` 将字符串拆成数字段/字母段/分隔符并自然比较（大整数比较、忽略前导 `v`/`V`、尾部 `.0` 视为等价）。小窗与完整窗口的对照行、徽标、结论文案、差值与主按钮全部使用同一判定结果。
   - 读取结果与选中设备/安装包/刷新 tick 绑定，不会每次设备轮询都重复 dumpsys。
   - 设备 API 低于 `minSdk` 时禁用安装并提示；成功后刷新比对结果。
 - **设备暂存会话安装（默认路径）**：
@@ -148,10 +157,10 @@
 
 ## 🚀 快速开始
 
-### 使用发行包（v0.4.0）
+### 使用发行包（v0.4.1）
 1. 在 [Releases](https://github.com/Sohoad/APK-Installer-RS/releases/latest) 下载：
-   - **便携版** `APK-Installer-RS-v0.4.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
-   - **NSIS 安装包** `APK.Installer.RS_0.4.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
+   - **便携版** `APK-Installer-RS-v0.4.1-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
+   - **NSIS 安装包** `APK.Installer.RS_0.4.1_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
    - 校验值见 `SHA256SUMS.txt`（GitHub 会把上传文件名中的空格换成点）。
 2. 需要 **WebView2 Runtime**（Windows 11 自带；Windows 10 一般已随 Edge 安装）。
 3. 需要 **Android platform-tools（adb）**：应用自动探测；找不到时在「设置 → ADB 工具」下载或手动选择 `adb.exe`。
@@ -179,7 +188,7 @@ cargo build --release --features custom-protocol
 
 # 安装包（含文件关联 hooks，需 NSIS，由 Tauri CLI 自动准备）：
 npx tauri build --bundles nsis
-# 产物：target\release\bundle\nsis\APK Installer RS_0.4.0_x64-setup.exe
+# 产物：target\release\bundle\nsis\APK Installer RS_0.4.1_x64-setup.exe
 ```
 
 开发模式：`npm run dev`（终端 A，Vite :1420）+ `npm run tauri dev`（终端 B）。若 1420 端口被系统保留（`EACCES`），同步修改 `vite.config.ts` 的 `server.port` 与 `src-tauri/tauri.conf.json` 的 `build.devUrl`。
@@ -262,8 +271,15 @@ apk-installer-rs/
 
 ---
 
-## 🧪 测试与验证（v0.4.0）
+## 🧪 测试与验证（v0.4.1）
 
+- **版本名参与比较（v0.4.1，假 adb + 真实 Omini APK）**：用你截图中的 APK（`Omini-v26.12.24-1129_debug_17980.apk`，什么模块 / `xdc.sohoad.omini` / `v26.12.24-1129` / versionCode 17980）配合假 adb 返回的已装版本进行验证：
+  - 已装 `v26.12.23-1350`（versionCode 17980，即你的截图场景）→ 小窗：设备已装行徽标「可更新」，结论「发现新版本，可更新 / 版本名较新：v26.12.23-1350 → v26.12.24-1129（versionCode 相同 17980），保留数据升级」，主按钮「更新」；展开完整窗口后差值标签「版本名较新 · versionCode 相同」、结论「设备上的版本名较旧（v26.12.23-1350 → v26.12.24-1129），versionCode 相同（17980）。将升级并保留数据。」、按钮「更新」。截图 `version-name-upgrade.png`（960×798，小窗高度 399 自动贴合）。
+  - 已装 `v26.12.24-1130`（versionCode 17980，设备版本名更新）→ 徽标「设备版本更新」，结论「设备上的版本更新，将降级安装 / 版本名较旧…」，按钮「降级安装」。
+  - 已装 `v26.12.24-1129`（code 与 name 都相同）→ 「版本相同 / 版本相同，可重新安装」，按钮「重新安装」。
+  - 已装 versionCode 17979（低于安装包）→ 仍按 versionCode 判定「可更新 / 更新」。
+  - `src/lib/version.ts` 纯函数断言全部通过：`v26.12.24-1129 > v26.12.23-1350`、`26.12.24-1129 < 26.12.24-1130`、`1.0 == 1.0.0`、`2.0 < 10.0`、`1.0.0-beta > 1.0.0-alpha`，以及 versionCode 不同时以 versionCode 优先的 6 组 `compareAppVersions` 用例。
+  - 真机连接窗口期曾用真实 M098FE + 该 Omini APK 打开验证：APK 解析为「什么模块 v26.12.24-1129（versionCode 17980）· 62.9 MB · minSdk 29」；随后手机无线调试再次离线，界面如实显示「等待设备」，版本名比较的界面回归由上述假 adb 场景完成。
 - **四项反馈问题的回归验证（v0.4，debug + release，WebView2 CDP / 真实 M098FE）**：
   - **问题 1（真机安装失败）**：用用户截图中的追风 APK（`Zephyr-v26.12.24-0941_release_17980.apk`，3,532,089 bytes）在真实 M098FE 上点「重新安装」→ 小窗进度 `0% · 准备中` → `90% · 完成中` → `100% · 成功`，成功提示「追风 已安装到 M098FE。」；设备 `dumpsys package xdc.sohoad.zephyr.app` 确认 `versionCode=17980 versionName=26.12.24-0941`、`lastUpdateTime=2026-12-24 11:25:22`（已更新），`/data/local/tmp/apk-installer-rs-*` 无残留。另在真机安装 F-Droid（12.2 MB）验证长传输：进度采样 `0% → 8% → 14% → 23% → 31% → 49% → 60% → 85% → 90% · 完成中 → 100% · 成功`，设备确认 `versionCode=2000053 versionName=2.0.3`；随后已用 `adb uninstall org.fdroid.fdroid` 卸载测试包。根因与修复见上文「设备暂存会话安装」。
   - **问题 2（小窗下方大片空白）**：小窗改为内容自适应高度。实测 `innerHeight / .compact-shell 高度 / scrollHeight / clientHeight`：安装前 `381 / 343 / 381 / 381`、安装中（40%，5.8 MB / 12.2 MB）`430 / 391 / 430 / 430`、成功 `470 / 431 / 470 / 470`；`.compact-foot` 底边位于 371 / 419 / 459（即窗口底部内边距处），无空白无滚动条。截图更新为 960×762 与 960×860（2× 缩放）。

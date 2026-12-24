@@ -17,6 +17,7 @@ import type {
 } from "../types";
 import { formatBytes, formatSpeed, baseName, dedupeDevices } from "../lib/format";
 import { friendlyPermission } from "../lib/permissions";
+import { compareAppVersions, compareVersionNames, type VersionCmp } from "../lib/version";
 
 interface Props {
   snapshot: Snapshot | null;
@@ -418,6 +419,17 @@ export function InstallPage({
 
   // ── version comparison against the selected device ──
   const blocked = !!(apk && selectedDevice?.sdk != null && apk.minSdk > selectedDevice.sdk);
+  // Compare versionCode first; when both codes are equal, fall back to a natural
+  // comparison of versionName (e.g. 26.12.24-1129 > 26.12.23-1350 even though
+  // both use versionCode 17980).
+  const versionRelation: VersionCmp | null =
+    apk && installed
+      ? compareAppVersions(
+          { versionCode: apk.versionCode, versionName: apk.versionName },
+          { versionCode: installed.versionCode, versionName: installed.versionName },
+        )
+      : null;
+  const codeDelta = apk && installed ? apk.versionCode - installed.versionCode : 0;
   const relation: VersionRelation = !selectedDevice
     ? "unknown"
     : checkingInstalled
@@ -428,11 +440,7 @@ export function InstallPage({
           ? "not_installed"
           : !apk
             ? "unknown"
-            : installed.versionCode < apk.versionCode
-              ? "outdated"
-              : installed.versionCode === apk.versionCode
-                ? "same"
-                : "newer";
+            : (versionRelation ?? "same");
   const deviceName = selectedDevice
     ? selectedDevice.model || selectedDevice.serial
     : selectedAnyDevice?.model || selectedSerial || "设备";
@@ -466,17 +474,29 @@ export function InstallPage({
         desc: `将全新安装 v${apk.versionName}（versionCode ${apk.versionCode}）到 ${deviceName}。`,
       };
     const haveName = installed.versionName ? `v${installed.versionName}` : "未知版本名";
+    if (relation === "outdated" && codeDelta > 0)
+      return {
+        tone: "ok",
+        title: "发现新版本，可更新",
+        desc: `设备已安装 ${haveName}（versionCode ${installed.versionCode}），低于安装包的 v${apk.versionName}（${apk.versionCode}），共高 ${codeDelta} 个 versionCode。将升级并保留数据。`,
+      };
     if (relation === "outdated")
       return {
         tone: "ok",
         title: "发现新版本，可更新",
-        desc: `设备已安装 ${haveName}（versionCode ${installed.versionCode}），低于安装包的 v${apk.versionName}（${apk.versionCode}），共高 ${apk.versionCode - installed.versionCode} 个 versionCode。将升级并保留数据。`,
+        desc: `设备上的版本名较旧（${haveName} → v${apk.versionName}），versionCode 相同（${apk.versionCode}）。将升级并保留数据。`,
       };
     if (relation === "same")
       return {
         tone: "ok",
         title: "版本相同，可重新安装",
         desc: `设备上的版本与安装包一致（${haveName}，versionCode ${installed.versionCode}），将覆盖安装并保留数据。`,
+      };
+    if (codeDelta === 0)
+      return {
+        tone: "warn",
+        title: "设备上的版本更新，将降级安装",
+        desc: `设备上的版本名较新（${haveName} → 安装包 v${apk.versionName}），versionCode 相同（${apk.versionCode}）。将使用 adb -d 允许降级覆盖并保留数据；个别系统或签名限制可能导致失败。`,
       };
     return {
       tone: "warn",
@@ -535,7 +555,7 @@ export function InstallPage({
     not_installed: "未安装",
     outdated: "可更新",
     same: "版本相同",
-    newer: "设备版本更高",
+    newer: codeDelta < 0 ? "设备版本更高" : "设备版本更新",
     unknown: "未知",
     checking: "比对中",
   };
@@ -578,9 +598,13 @@ export function InstallPage({
       if (!installed) return `将全新安装 v${apk.versionName}（${apk.versionCode}）到 ${deviceName}`;
       const have = installed.versionName ? `v${installed.versionName}` : "未知版本名";
       if (relation === "outdated")
-        return `${have}（${installed.versionCode}）→ v${apk.versionName}（${apk.versionCode}），保留数据升级`;
+        return codeDelta > 0
+          ? `${have}（${installed.versionCode}）→ v${apk.versionName}（${apk.versionCode}），保留数据升级`
+          : `版本名较新：${have} → v${apk.versionName}（versionCode 相同 ${apk.versionCode}），保留数据升级`;
       if (relation === "same") return `版本一致（${installed.versionCode}），将覆盖安装并保留数据`;
-      return `设备 ${have}（${installed.versionCode}）更高，将用 adb -d 降级覆盖并保留数据`;
+      return codeDelta < 0
+        ? `设备 ${have}（${installed.versionCode}）更高，将用 adb -d 降级覆盖并保留数据`
+        : `版本名较旧：${have} → v${apk.versionName}（versionCode 相同 ${apk.versionCode}），将用 adb -d 降级覆盖并保留数据`;
     })();
 
     return (
@@ -1124,9 +1148,17 @@ export function InstallPage({
                       <strong>{installed.versionName ? `v${installed.versionName}` : "未知版本名"}</strong>
                       <span className="mono muted"> versionCode {installed.versionCode}</span>
                       {relation === "outdated" ? (
-                        <span className="delta up">安装包高 {apk.versionCode - installed.versionCode} 个 versionCode</span>
+                        codeDelta > 0 ? (
+                          <span className="delta up">安装包高 {codeDelta} 个 versionCode</span>
+                        ) : (
+                          <span className="delta up">版本名较新 · versionCode 相同</span>
+                        )
                       ) : relation === "newer" ? (
-                        <span className="delta down">安装包低 {installed.versionCode - apk.versionCode} 个 versionCode</span>
+                        codeDelta < 0 ? (
+                          <span className="delta down">安装包低 {-codeDelta} 个 versionCode</span>
+                        ) : (
+                          <span className="delta down">版本名较旧 · versionCode 相同</span>
+                        )
                       ) : null}
                     </>
                   ) : (

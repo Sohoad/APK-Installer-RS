@@ -7,47 +7,73 @@ mod logger;
 mod monitor;
 mod state;
 mod suggest;
+#[cfg(windows)]
+mod win_assoc;
 
 use std::sync::Arc;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
+
+/// Inspects an APK/bundle passed on the command line (first launch, "Open
+/// with", file association, or a second instance forwarded to this window).
+fn open_path_async(handle: tauri::AppHandle, st: Arc<state::AppState>, arg: String) {
+    if !(apk_core::supported_extension(&arg) && std::path::Path::new(&arg).is_file()) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let path_for_task = arg.clone();
+        match tauri::async_runtime::spawn_blocking(move || apk_core::inspect(&path_for_task)).await {
+            Ok(Ok(info)) => {
+                {
+                    let mut inner = st.inner.lock().unwrap();
+                    inner.current_apk = Some(info.clone());
+                    inner.config.last_apk_path = Some(arg.clone());
+                    let _ = inner.config.save();
+                }
+                logger::info(&format!("cli inspected {} ({})", info.package_name, arg));
+                let _ = handle.emit("apk-inspected", &info);
+            }
+            Ok(Err(e)) => {
+                logger::error(&format!("cli inspect failed: {e}"));
+                let _ = handle.emit("apk-error", e);
+            }
+            Err(e) => logger::error(&format!("cli inspect task failed: {e}")),
+        }
+    });
+}
 
 fn main() {
     logger::info(&format!("APK Installer RS v{} starting", env!("CARGO_PKG_VERSION")));
     let cfg = config::AppConfig::load();
     let shared = Arc::new(state::AppState::new(cfg));
 
+    // Opening an APK while the app is already running forwards the path to the
+    // existing window instead of spawning a second instance.
+    let shared_for_second = shared.clone();
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
+            let handle = app.clone();
+            let st = shared_for_second.clone();
+            if let Some(arg) = argv
+                .iter()
+                .skip(1)
+                .find(|a| apk_core::supported_extension(a) && std::path::Path::new(a).is_file())
+                .cloned()
+            {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+                open_path_async(handle, st, arg);
+            }
+        }))
         .manage(shared.clone())
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // `apk-installer-rs.exe <path>` — open an APK/bundle directly (also
-            // the hook a future file-association entry can use).
+            // `apk-installer-rs.exe <path>` — open an APK/bundle directly.
             if let Some(arg) = std::env::args().skip(1).find(|a| !a.starts_with('-')) {
-                if apk_core::supported_extension(&arg) && std::path::Path::new(&arg).is_file() {
-                    let handle2 = handle.clone();
-                    let st = shared.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let path_for_task = arg.clone();
-                        match tauri::async_runtime::spawn_blocking(move || apk_core::inspect(&path_for_task)).await {
-                            Ok(Ok(info)) => {
-                                {
-                                    let mut inner = st.inner.lock().unwrap();
-                                    inner.current_apk = Some(info.clone());
-                                    inner.config.last_apk_path = Some(arg.clone());
-                                    let _ = inner.config.save();
-                                }
-                                logger::info(&format!("cli inspected {} ({})", info.package_name, arg));
-                                let _ = handle2.emit("apk-inspected", &info);
-                            }
-                            Ok(Err(e)) => {
-                                logger::error(&format!("cli inspect failed: {e}"));
-                                let _ = handle2.emit("apk-error", e);
-                            }
-                            Err(e) => logger::error(&format!("cli inspect task failed: {e}")),
-                        }
-                    });
-                }
+                open_path_async(handle.clone(), shared.clone(), arg);
             }
 
             monitor::spawn(handle, shared.clone());
@@ -91,6 +117,9 @@ fn main() {
             commands::open_url,
             commands::reveal_apk_folder,
             commands::quit_app,
+            commands::get_file_association,
+            commands::register_file_association,
+            commands::unregister_file_association,
         ]);
 
     builder

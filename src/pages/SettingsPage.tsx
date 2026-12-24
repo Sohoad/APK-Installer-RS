@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, errText } from "../api";
 import { Icon } from "../components/Icons";
@@ -8,6 +8,7 @@ import type {
   AppConfig,
   AppMeta,
   DownloadProgress,
+  FileAssocStatus,
   Notify,
   Snapshot,
   Theme,
@@ -53,6 +54,50 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
   const [adbBusy, setAdbBusy] = useState<string | null>(null);
   const [adbProg, setAdbProg] = useState<DownloadProgress | null>(null);
   const [confirmQuit, setConfirmQuit] = useState(false);
+  const [assoc, setAssoc] = useState<FileAssocStatus | null>(null);
+  const [assocBusy, setAssocBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .getFileAssociation()
+      .then((s) => {
+        if (alive) setAssoc(s);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function registerAssoc() {
+    if (assocBusy) return;
+    setAssocBusy("register");
+    try {
+      const s = await api.registerFileAssociation();
+      setAssoc(s);
+      if (s.effectiveIsOurs) notify("已关联：Windows 将用本应用打开 APK 文件", "success");
+      else notify("已注册为 APK 的打开方式；如系统默认仍是其他应用，请在右键“打开方式”里选择“APK 安装器”", "info");
+    } catch (e) {
+      notify(errText(e), "error");
+    } finally {
+      setAssocBusy(null);
+    }
+  }
+
+  async function unregisterAssoc() {
+    if (assocBusy) return;
+    setAssocBusy("unregister");
+    try {
+      const s = await api.unregisterFileAssociation();
+      setAssoc(s);
+      notify("已解除本应用的 APK 文件关联", "success");
+    } catch (e) {
+      notify(errText(e), "error");
+    } finally {
+      setAssocBusy(null);
+    }
+  }
 
   async function patch(p: Parameters<typeof api.updatePreferences>[0]) {
     try {
@@ -257,6 +302,86 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
 
       <section className="card settings-card">
         <div className="settings-card-head">
+          <Icon name="file" size={18} />
+          <span>文件关联（APK 打开方式）</span>
+        </div>
+        <SettingRow
+          title="用 APK 安装器打开 APK 文件"
+          desc="注册为 .apk / .apks / .xapk / .apkm 的打开方式：在资源管理器双击或右键 → 打开方式即可选择“APK 安装器”。仅写入当前用户注册表，不需要管理员权限。"
+          icon="file"
+        >
+          <span
+            className={`assoc-pill ${
+              assoc?.registered && assoc.effectiveIsOurs ? "ok" : assoc?.registered ? "warn" : "muted"
+            }`}
+          >
+            {assoc == null
+              ? "检查中…"
+              : assoc.registered && assoc.effectiveIsOurs
+                ? "已关联 · 默认用本应用打开"
+                : assoc.registered
+                  ? "已注册为可选打开方式"
+                  : "尚未关联"}
+          </span>
+        </SettingRow>
+        {assoc ? (
+          <div className="assoc-body">
+            <div className="assoc-ext-row">
+              <span className="assoc-label">已注册扩展名</span>
+              <div className="assoc-exts">
+                {[".apk", ".apks", ".xapk", ".apkm"].map((ext) => (
+                  <span key={ext} className={`ext-chip ${assoc.extensions.includes(ext) ? "on" : ""}`}>
+                    {ext}
+                  </span>
+                ))}
+              </div>
+            </div>
+            {assoc.registered && !assoc.effectiveIsOurs ? (
+              <div className="banner warn inner small-banner">
+                <Icon name="alert" size={15} />
+                <div className="banner-text">
+                  <span>
+                    已注册，但 Windows 当前对 <code>.apk</code> 的默认处理程序是
+                    <strong> {assoc.effectiveDefault ?? "未指定"}</strong>。Windows 10/11 的默认应用受系统保护，请右键任一 APK →
+                    <strong>打开方式 → 选择其他应用 → APK 安装器 → 始终使用</strong>（或在“设置 → 应用 → 默认应用”里把 .apk
+                    指定为 APK 安装器）。
+                  </span>
+                </div>
+              </div>
+            ) : null}
+            {assoc.registered && assoc.effectiveIsOurs ? (
+              <div className="assoc-ok-note">
+                <Icon name="check" size={14} /> 系统当前对 .apk 的默认处理程序：{assoc.effectiveDefault ?? "APK 安装器"}
+              </div>
+            ) : null}
+            <div className="assoc-path mono" title={assoc.exePath}>
+              注册的命令：{assoc.command ?? assoc.exePath}
+            </div>
+          </div>
+        ) : null}
+        <div className="settings-actions-row">
+          <button className="btn sm primary-soft" onClick={registerAssoc} disabled={assocBusy !== null}>
+            {assocBusy === "register" ? <span className="spin sm" /> : <Icon name="plug" size={15} />}
+            {assoc?.registered ? "重新注册文件关联" : "关联到本应用"}
+          </button>
+          <button
+            className="btn sm danger-ghost"
+            onClick={unregisterAssoc}
+            disabled={assocBusy !== null || !assoc?.registered}
+          >
+            {assocBusy === "unregister" ? <span className="spin sm" /> : <Icon name="x" size={15} />}
+            解除关联
+          </button>
+        </div>
+        <div className="setting-note">
+          <Icon name="info" size={14} />
+          通过 NSIS 安装包安装时会自动注册文件关联；便携版首次使用请点“关联到本应用”。应用已在运行时再次双击 APK，会在现有窗口中直接加载新安装包。Windows
+          若已有其他默认处理程序（UserChoice），需要你在“打开方式”里确认一次，本应用不会修改系统保护的区域。
+        </div>
+      </section>
+
+      <section className="card settings-card">
+        <div className="settings-card-head">
           <Icon name="terminal" size={18} />
           <span>ADB 工具</span>
         </div>
@@ -312,7 +437,7 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
           </div>
           <div className="about-text">
             <div className="about-title">
-              APK 安装器 <span className="tag accent">Rust 复刻版 v{meta?.version ?? "0.1.0"}</span>
+              APK 安装器 <span className="tag accent">Rust 复刻版 v{meta?.version ?? "0.2.0"}</span>
             </div>
             <div className="about-desc">
               <a
@@ -324,8 +449,8 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
               >
                 Paving-Base/APK-Installer
               </a>{" "}
-              的 Rust 重写版本：Tauri v2 + React 界面，APK / 分包解析完全由内置的纯 Rust
-              AXML/ARSC 解析器完成（不依赖 aapt）。按需求移除了 WSA 管理，强化了无线调试设备的记录、状态显示与 IP 自动推测。
+              的 Rust 重写版本：Tauri v2 + React 界面，APK / 分包解析、Xposed 模块检测与安装进度完全由内置的 Rust
+              后端完成（不依赖 aapt）。按需求移除了 WSA 管理，强化了无线调试设备的记录、状态显示与 IP 自动推测。
             </div>
             <div className="about-meta">
               <div>

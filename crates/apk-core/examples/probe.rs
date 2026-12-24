@@ -16,6 +16,13 @@ fn main() {
             println!("icon prefix: {:?}", info.icon_data_url.as_ref().map(|s| &s[..s.len().min(40)]));
             println!("size: {} base_size {} split_name {:?} bundle {} splits {:?}", info.package_size, info.base_size, info.split_name, info.is_bundle, info.splits);
             println!("warnings: {:?}", info.warnings);
+            match &info.xposed {
+                Some(x) => println!(
+                    "xposed: kind={} declared={} has_init_asset={} min_version={:?} description={:?} scope={:?} init_entries={:?}",
+                    x.kind, x.declared, x.has_init_asset, x.min_version, x.description, x.scope, x.init_entries
+                ),
+                None => println!("xposed: none"),
+            }
         }
         Err(e) => {
             eprintln!("ERROR: {e}");

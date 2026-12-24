@@ -424,7 +424,14 @@ pub async fn device_details(adb: &Path, serial: &str) -> DeviceDetails {
 }
 
 /// Returns the installed version of a package, if present on the device.
-pub async fn installed_package(adb: &Path, serial: &str, package: &str) -> Option<InstalledPackage> {
+/// `Ok(None)` means the device answered and the package is not installed;
+/// `Err` means the state could not be read at all (offline, timeout, unknown
+/// output) so callers can show "未能读取安装状态" instead of claiming "未安装".
+pub async fn installed_package(
+    adb: &Path,
+    serial: &str,
+    package: &str,
+) -> Result<Option<InstalledPackage>, String> {
     // `dumpsys package` works on every Android version; the package argument is
     // limited to safe characters by the caller (it comes from the manifest).
     let out = run(
@@ -433,13 +440,35 @@ pub async fn installed_package(adb: &Path, serial: &str, package: &str) -> Optio
         Duration::from_secs(8),
     )
     .await;
-    if out.timed_out || out.spawn_error.is_some() {
-        return None;
+    if out.timed_out {
+        return Err("读取设备安装信息超时（设备可能已离线）".into());
+    }
+    if let Some(e) = &out.spawn_error {
+        return Err(format!("无法启动 adb：{e}"));
+    }
+    let combined = out.combined();
+    let lower_all = combined.to_ascii_lowercase();
+    if lower_all.contains("unable to find package")
+        || lower_all.contains("no such package")
+        || lower_all.contains("unknown package")
+        || lower_all.contains("package not found")
+    {
+        return Ok(None);
+    }
+    if combined.trim().is_empty() {
+        return if out.ok {
+            Ok(None)
+        } else {
+            Err("读取安装信息失败：adb 没有返回内容".into())
+        };
+    }
+    if !out.ok && out.stdout.trim().is_empty() {
+        return Err(format!(
+            "读取安装信息失败：{}",
+            combined.lines().next().unwrap_or("adb 返回错误").trim()
+        ));
     }
     let text = out.stdout;
-    if text.contains("Unable to find package") || text.trim().is_empty() {
-        return None;
-    }
     let mut version_code: Option<u64> = None;
     let mut version_name: Option<String> = None;
     for line in text.lines() {
@@ -464,10 +493,24 @@ pub async fn installed_package(adb: &Path, serial: &str, package: &str) -> Optio
             break;
         }
     }
-    version_code.map(|vc| InstalledPackage {
-        version_code: vc,
-        version_name,
-    })
+    match version_code {
+        Some(vc) => Ok(Some(InstalledPackage {
+            version_code: vc,
+            version_name,
+        })),
+        None => {
+            // Some ROMs print a one-line message for a missing package without
+            // the standard wording; anything else is treated as unreadable.
+            if lower_all.contains("not found") || lower_all.contains("does not exist") {
+                Ok(None)
+            } else {
+                Err(format!(
+                    "无法解析设备返回的安装信息：{}",
+                    text.lines().next().unwrap_or("（空）").trim()
+                ))
+            }
+        }
+    }
 }
 
 /// Launches an app through its launcher component (`pkg/Activity`).

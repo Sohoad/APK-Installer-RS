@@ -24,6 +24,25 @@ pub struct SplitApk {
     pub size: u64,
 }
 
+/// Xposed / LSPosed module metadata detected from the manifest `<meta-data>`
+/// entries (`xposedmodule`, `xposeddescription`, `xposedminversion`,
+/// `xposedscope`) and the legacy `assets/xposed_init` entry class list.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct XposedInfo {
+    /// "xposed" for a declared module (Xposed / LSPosed / LSPatch compatible),
+    /// "legacy" when only the old `assets/xposed_init` marker is present.
+    pub kind: String,
+    pub declared: bool,
+    pub has_init_asset: bool,
+    pub description: Option<String>,
+    pub min_version: Option<String>,
+    /// Package names listed in `xposedscope` (when it is an `@array/...`).
+    pub scope: Vec<String>,
+    /// Class names listed in `assets/xposed_init` (one per line).
+    pub init_entries: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApkInfo {
@@ -48,6 +67,8 @@ pub struct ApkInfo {
     pub base_path: String,
     pub package_path: String,
     pub warnings: Vec<String>,
+    /// Present when the APK looks like an Xposed / LSPosed module.
+    pub xposed: Option<XposedInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -429,6 +450,106 @@ fn pick_icon(
     None
 }
 
+fn resolve_meta_value(attr: &XmlAttr, pool: &StringPool, table: Option<&ResourceTable>) -> Option<String> {
+    if let Some(id) = attr.as_reference() {
+        return table.and_then(|t| t.resolve_string(id));
+    }
+    attr.as_string(pool)
+}
+
+fn detect_xposed(
+    doc: &XmlDocument,
+    table: Option<&ResourceTable>,
+    archive: &mut ZipArchive<File>,
+    names: &[String],
+) -> Option<XposedInfo> {
+    let app = doc.root.child("application")?;
+    let mut declared = false;
+    let mut description: Option<String> = None;
+    let mut min_version: Option<String> = None;
+    let mut scope: Vec<String> = Vec::new();
+
+    for meta in app.children_named("meta-data") {
+        let Some(name) = meta.attr("name").and_then(|a| a.as_string(&doc.pool)) else {
+            continue;
+        };
+        // `android:value` holds literals/string refs; `android:resource` holds
+        // a reference, e.g. the `@array/xposed_scope` of an Xposed module.
+        let Some(value_attr) = meta.attr("value").or_else(|| meta.attr("resource")) else {
+            continue;
+        };
+        match name.trim() {
+            "xposedmodule" => {
+                if let Some(v) = resolve_meta_value(value_attr, &doc.pool, table) {
+                    if matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes") {
+                        declared = true;
+                    }
+                }
+            }
+            "xposeddescription" => {
+                description = resolve_meta_value(value_attr, &doc.pool, table)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+            }
+            "xposedminversion" => {
+                min_version = resolve_meta_value(value_attr, &doc.pool, table)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+            }
+            "xposedscope" => {
+                if let Some(id) = value_attr.as_reference() {
+                    if let Some(t) = table {
+                        scope = t.resolve_array(id);
+                    }
+                }
+                if scope.is_empty() {
+                    if let Some(s) = resolve_meta_value(value_attr, &doc.pool, table) {
+                        if !s.starts_with("@0x") {
+                            scope = s
+                                .split(|c: char| c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r')
+                                .map(|x| x.trim().to_string())
+                                .filter(|x| !x.is_empty())
+                                .collect();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let has_init_asset = names.iter().any(|n| n == "assets/xposed_init");
+    let mut init_entries: Vec<String> = Vec::new();
+    if has_init_asset {
+        if let Some(bytes) = read_zip_entry(archive, "assets/xposed_init", 512 * 1024) {
+            let text = String::from_utf8_lossy(&bytes);
+            for line in text.lines() {
+                let l = line.split('#').next().unwrap_or("").trim();
+                if !l.is_empty() && init_entries.len() < 64 {
+                    init_entries.push(l.to_string());
+                }
+            }
+        }
+    }
+
+    if !declared && !has_init_asset {
+        return None;
+    }
+    // De-duplicate scope package names while keeping their declared order.
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    scope.retain(|s| !s.is_empty() && !s.starts_with("@0x") && seen.insert(s.clone()));
+
+    Some(XposedInfo {
+        kind: if declared { "xposed".into() } else { "legacy".into() },
+        declared,
+        has_init_asset,
+        description,
+        min_version,
+        scope,
+        init_entries,
+    })
+}
+
 fn inspect_single(path: &Path) -> Result<ApkInfo, String> {
     let file = File::open(path).map_err(|e| format!("无法打开安装包: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("不是有效的 APK/ZIP 文件: {e}"))?;
@@ -470,6 +591,7 @@ fn inspect_single(path: &Path) -> Result<ApkInfo, String> {
     };
 
     let icon_data_url = pick_icon(&mut archive, &names, table.as_ref(), &raw);
+    let xposed = detect_xposed(&doc, table.as_ref(), &mut archive, &names);
 
     let mut abis: BTreeSet<String> = BTreeSet::new();
     for n in &names {
@@ -507,6 +629,7 @@ fn inspect_single(path: &Path) -> Result<ApkInfo, String> {
         base_path: package_path.clone(),
         package_path,
         warnings: Vec::new(),
+        xposed,
     })
 }
 

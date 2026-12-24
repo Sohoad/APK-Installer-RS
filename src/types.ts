@@ -100,6 +100,16 @@ export interface SplitApk {
   size: number;
 }
 
+export interface XposedInfo {
+  kind: "xposed" | "legacy" | string;
+  declared: boolean;
+  hasInitAsset: boolean;
+  description: string | null;
+  minVersion: string | null;
+  scope: string[];
+  initEntries: string[];
+}
+
 export interface ApkInfo {
   appName: string;
   packageName: string;
@@ -122,6 +132,17 @@ export interface ApkInfo {
   basePath: string;
   packagePath: string;
   warnings: string[];
+  xposed: XposedInfo | null;
+}
+
+export interface FileAssocStatus {
+  registered: boolean;
+  exePath: string;
+  command: string | null;
+  extensions: string[];
+  defaultExtensions: string[];
+  effectiveDefault: string | null;
+  effectiveIsOurs: boolean;
 }
 
 export interface InstalledPackage {
@@ -163,6 +184,8 @@ export interface InstallStatePayload {
   status: "installing" | "success" | "error" | "cancelled" | string;
   message: string;
   serial: string | null;
+  percent: number | null;
+  stage: string | null;
 }
 
 export interface DownloadProgress {

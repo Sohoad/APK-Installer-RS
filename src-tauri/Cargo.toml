@@ -1,6 +1,6 @@
 [package]
 name = "apk-installer-rs"
-version = "0.1.0"
+version = "0.2.0"
 description = "APK Installer for Windows — Rust rewrite"
 authors = ["Sohoa"]
 license = "GPL-3.0-or-later"
@@ -23,6 +23,10 @@ dirs = "5"
 if-addrs = "0.13"
 rfd = "0.15"
 apk-core = { path = "../crates/apk-core" }
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
 
 [features]
 # this feature is used for production builds or when a dev server is not specified

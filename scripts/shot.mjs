@@ -29,6 +29,10 @@ const send = (method, params = {}) =>
     pending.set(myId, res);
     ws.send(JSON.stringify({ id: myId, method, params }));
   });
+// Bring the WebView to the foreground first: an occluded WebView2 window may
+// not repaint, which would make captureScreenshot return a stale frame.
+await send("Page.bringToFront");
+await new Promise((res) => setTimeout(res, 400));
 const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
 if (!r.result?.data) throw new Error("no screenshot data: " + JSON.stringify(r.error ?? r));
 fs.mkdirSync(path.dirname(out), { recursive: true });

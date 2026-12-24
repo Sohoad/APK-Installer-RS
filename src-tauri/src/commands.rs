@@ -36,6 +36,10 @@ struct InstallStatePayload {
     status: String,
     message: String,
     serial: Option<String>,
+    /// 0..=100 when the backend can measure progress, None = indeterminate.
+    percent: Option<f64>,
+    /// "create" | "upload" | "commit" | "install" | "done" | "error" | "cancelled"
+    stage: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -633,8 +637,7 @@ pub async fn get_installed_package(
         return Err("包名无效".into());
     }
     let adb = adb_path(&state)?;
-    let out = adb::installed_package(&adb, &serial, &package).await;
-    Ok(out)
+    adb::installed_package(&adb, &serial, &package).await
 }
 
 fn spawn_pipe_reader<R>(mut reader: R, tx: mpsc::UnboundedSender<String>)
@@ -696,61 +699,410 @@ fn pick_failure_message(output: &[String], code: Option<i32>) -> String {
         .unwrap_or_else(|| format!("adb 安装进程异常退出（退出码 {:?}）", code))
 }
 
-#[tauri::command]
-pub async fn install_apk(
-    app: AppHandle,
-    state: State<'_, SharedState>,
-    serial: String,
-) -> Result<InstallResult, String> {
-    let state = state.inner().clone();
-    if !valid_serial(&serial) {
-        return Err("设备序列号无效".into());
-    }
-    let (adb, apk, token) = {
-        let mut inner = state.inner.lock().unwrap();
-        if inner.installing {
-            return Err("已有安装任务正在进行，请稍候".into());
-        }
-        let Some(adb) = inner.adb_path.clone() else {
-            return Err("未找到 adb.exe，请先在“设置”中指定路径".into());
-        };
-        let Some(apk) = inner.current_apk.clone() else {
-            return Err("尚未选择安装包".into());
-        };
-        if !inner.devices.iter().any(|d| d.serial == serial && d.online) {
-            return Err("所选设备当前不在线，请刷新设备列表后重试".into());
-        }
-        if !std::path::Path::new(&apk.base_path).is_file() {
-            return Err("安装包临时文件已不存在，请重新选择安装包".into());
-        }
-        let token = tokio_util::sync::CancellationToken::new();
-        *state.install_cancel.lock().unwrap() = Some(token.clone());
-        inner.installing = true;
-        inner.install_logs.clear();
-        inner.config.last_device = Some(serial.clone());
-        let _ = inner.config.save();
-        (adb, apk, token)
-    };
-
+fn emit_install_state(
+    app: &AppHandle,
+    status: &str,
+    message: &str,
+    serial: Option<&str>,
+    percent: Option<f64>,
+    stage: Option<&str>,
+) {
     let _ = app.emit(
         "install-state",
         InstallStatePayload {
-            status: "installing".into(),
-            message: "正在准备安装…".into(),
-            serial: Some(serial.clone()),
+            status: status.to_string(),
+            message: message.to_string(),
+            serial: serial.map(|s| s.to_string()),
+            percent,
+            stage: stage.map(|s| s.to_string()),
         },
     );
+}
 
-    let multiple = !apk.splits.is_empty();
-    let mut files: Vec<String> = vec![apk.base_path.clone()];
-    for s in &apk.splits {
-        files.push(s.path.clone());
+fn record_install_line(app: &AppHandle, state: &SharedState, line: String, output: &mut Vec<String>) {
+    let l = line.trim().to_string();
+    if l.is_empty() {
+        return;
     }
-    let mut cmd = Command::new(&adb);
-    cmd.arg("-s").arg(&serial).arg(if multiple { "install-multiple" } else { "install" });
+    output.push(l.clone());
+    if output.len() > 600 {
+        output.remove(0);
+    }
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.install_logs.push_back(l.clone());
+        while inner.install_logs.len() > 300 {
+            inner.install_logs.pop_front();
+        }
+    }
+    let _ = app.emit("install-log", InstallLogPayload { line: l });
+}
+
+fn fmt_amount(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Extracts a numeric percentage from adb progress lines such as `[ 42%] /data/local/tmp/x.apk`.
+fn parse_install_percent(line: &str) -> Option<f64> {
+    let lb = line.find('[')?;
+    let rest = &line[lb + 1..];
+    let pct = rest.find('%')?;
+    let digits: String = rest[..pct]
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    digits.parse::<f64>().ok().map(|v| v.clamp(0.0, 100.0))
+}
+
+fn parse_session_id(text: &str) -> Option<String> {
+    let start = text.find('[')?;
+    let end = text[start + 1..].find(']')? + start + 1;
+    let id = text[start + 1..end].trim();
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+enum SessionAttempt {
+    Success,
+    Failed(String),
+    Cancelled,
+    /// The device/session handshake is not usable here (old Android, missing
+    /// `pm install-create` support, etc.); caller falls back to `adb install`.
+    Unsupported(String),
+}
+
+async fn abandon_session(adb: &std::path::Path, serial: &str, session: &str) {
+    let out = adb::run(
+        adb,
+        &["-s", serial, "shell", "pm", "install-abandon", session],
+        Duration::from_secs(6),
+    )
+    .await;
+    crate::logger::info(&format!("abandon install session {session}: ok={} {}", out.ok, out.combined()));
+}
+
+/// Streamed-session install: `pm install-create` → `pm install-write -S size
+/// session name -` (APK bytes piped through adb shell stdin, so upload progress
+/// is measured byte-for-byte) → `pm install-commit`. Works for one APK and for
+/// split bundles alike and gives real progress instead of just log lines.
+async fn install_via_session(
+    app: &AppHandle,
+    state: &SharedState,
+    adb: &std::path::Path,
+    serial: &str,
+    files: &[(String, u64, String)],
+    total: u64,
+    allow_downgrade: bool,
+    token: &tokio_util::sync::CancellationToken,
+) -> SessionAttempt {
+    emit_install_state(
+        app,
+        "installing",
+        "正在创建设备安装会话…",
+        Some(serial),
+        Some(0.0),
+        Some("create"),
+    );
+    let total_s = total.to_string();
+    let mut args: Vec<String> = vec![
+        "-s".into(),
+        serial.into(),
+        "shell".into(),
+        "pm".into(),
+        "install-create".into(),
+        "-r".into(),
+        "-t".into(),
+    ];
+    if allow_downgrade {
+        args.push("-d".into());
+    }
+    args.push("-S".into());
+    args.push(total_s);
+    let argrefs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let out = adb::run(adb, &argrefs, Duration::from_secs(25)).await;
+    let text = out.combined();
+    if out.spawn_error.is_some() || out.timed_out {
+        return SessionAttempt::Unsupported(if out.timed_out {
+            "创建安装会话超时".into()
+        } else {
+            text
+        });
+    }
+    let Some(session) = parse_session_id(&text) else {
+        return SessionAttempt::Unsupported(text.trim().to_string());
+    };
+    if token.is_cancelled() {
+        abandon_session(adb, serial, &session).await;
+        return SessionAttempt::Cancelled;
+    }
+    {
+        let mut sink = Vec::new();
+        for l in text.lines() {
+            record_install_line(app, state, l.to_string(), &mut sink);
+        }
+    }
+    crate::logger::info(&format!(
+        "install session {session} created: {} file(s), {total} bytes, downgrade={allow_downgrade}",
+        files.len()
+    ));
+
+    let total_f = total.max(1) as f64;
+    let mut uploaded: u64 = 0;
+    for (path, size, name) in files.iter() {
+        if token.is_cancelled() {
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Cancelled;
+        }
+        let size_s = size.to_string();
+        let mut cmd = Command::new(adb);
+        cmd.args([
+            "-s", serial, "shell", "pm", "install-write", "-S", &size_s, &session, name, "-",
+        ]);
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                abandon_session(adb, serial, &session).await;
+                return SessionAttempt::Failed(format!("无法启动 adb：{e}"));
+            }
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        if let Some(o) = child.stdout.take() {
+            spawn_pipe_reader(o, tx.clone());
+        }
+        if let Some(e) = child.stderr.take() {
+            spawn_pipe_reader(e, tx.clone());
+        }
+        drop(tx);
+        let Some(mut stdin) = child.stdin.take() else {
+            let _ = child.start_kill();
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Failed("无法写入 adb 标准输入".into());
+        };
+        let mut file = match tokio::fs::File::open(path).await {
+            Ok(f) => f,
+            Err(e) => {
+                drop(stdin);
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                abandon_session(adb, serial, &session).await;
+                return SessionAttempt::Failed(format!("无法读取安装包文件：{e}"));
+            }
+        };
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut output: Vec<String> = Vec::new();
+        let mut rx_open = true;
+        let mut file_written: u64 = 0;
+        let mut last_pct: i32 = -1;
+        let mut cancelled = false;
+        let mut write_err: Option<String> = None;
+
+        loop {
+            tokio::select! {
+                _ = token.cancelled() => {
+                    cancelled = true;
+                    break;
+                }
+                line = rx.recv(), if rx_open => {
+                    match line {
+                        Some(l) => record_install_line(app, state, l, &mut output),
+                        None => rx_open = false,
+                    }
+                }
+                r = file.read(&mut buf) => {
+                    match r {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let write_fut = tokio::time::timeout(Duration::from_secs(40), stdin.write_all(&buf[..n]));
+                            tokio::pin!(write_fut);
+                            let w = tokio::select! {
+                                _ = token.cancelled() => { cancelled = true; break; }
+                                res = &mut write_fut => res,
+                            };
+                            match w {
+                                Ok(Ok(())) => {
+                                    file_written += n as u64;
+                                    let done = uploaded + file_written;
+                                    let pct = ((done as f64 / total_f) * 85.0).clamp(0.0, 85.0);
+                                    let pi = pct.floor() as i32;
+                                    if pi != last_pct {
+                                        last_pct = pi;
+                                        emit_install_state(
+                                            app,
+                                            "installing",
+                                            &format!("正在传输安装数据… {} / {}", fmt_amount(done), fmt_amount(total)),
+                                            Some(serial),
+                                            Some(pct),
+                                            Some("upload"),
+                                        );
+                                    }
+                                }
+                                Ok(Err(e)) => {
+                                    write_err = Some(format!("写入安装数据失败：{e}（设备可能已断开）"));
+                                    break;
+                                }
+                                Err(_) => {
+                                    write_err = Some("写入安装数据超时（设备长时间未接收数据）".into());
+                                    break;
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            write_err = Some(format!("读取安装包失败：{e}"));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // Close stdin so pm install-write sees EOF after exactly `size` bytes.
+        drop(stdin);
+
+        if cancelled {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+            while let Ok(Some(l)) = tokio::time::timeout(Duration::from_millis(120), rx.recv()).await {
+                record_install_line(app, state, l, &mut output);
+            }
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Cancelled;
+        }
+        if let Some(e) = write_err {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Failed(e);
+        }
+
+        // Wait for `pm install-write` to finish while draining its output.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut status: Option<std::process::ExitStatus> = None;
+        let mut drain_deadline: Option<Instant> = None;
+        loop {
+            if Instant::now() >= deadline {
+                break;
+            }
+            if let Some(d) = drain_deadline {
+                if !rx_open || Instant::now() >= d {
+                    break;
+                }
+            }
+            tokio::select! {
+                st = child.wait(), if status.is_none() => {
+                    match st {
+                        Ok(s) => {
+                            status = Some(s);
+                            drain_deadline = Some(Instant::now() + Duration::from_millis(500));
+                        }
+                        Err(e) => {
+                            output.push(format!("等待 adb 进程失败：{e}"));
+                            break;
+                        }
+                    }
+                }
+                line = rx.recv(), if rx_open => {
+                    match line {
+                        Some(l) => record_install_line(app, state, l, &mut output),
+                        None => rx_open = false,
+                    }
+                }
+            }
+        }
+        if status.is_none() {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Failed("等待设备写入安装包超时".into());
+        }
+        let code = status.and_then(|s| s.code());
+        let exit_ok = status.map(|s| s.success()).unwrap_or(false);
+        let joined = output.join("\n").to_ascii_lowercase();
+        let reported_success = joined
+            .lines()
+            .any(|l| l.trim() == "success" || l.trim().starts_with("success:"));
+        let ok = exit_ok && reported_success && !joined.contains("failure") && !joined.contains("error");
+        if !ok {
+            let why = pick_failure_message(&output, code);
+            abandon_session(adb, serial, &session).await;
+            return SessionAttempt::Failed(format!("写入 {} 失败：{}", name, why));
+        }
+        uploaded += *size;
+    }
+
+    emit_install_state(
+        app,
+        "installing",
+        "正在完成安装（系统校验与优化）…",
+        Some(serial),
+        Some(90.0),
+        Some("commit"),
+    );
+    let out = adb::run(
+        adb,
+        &["-s", serial, "shell", "pm", "install-commit", &session],
+        Duration::from_secs(240),
+    )
+    .await;
+    let text = out.combined();
+    let mut lines: Vec<String> = Vec::new();
+    for l in text.lines() {
+        record_install_line(app, state, l.to_string(), &mut lines);
+    }
+    if out.timed_out {
+        return SessionAttempt::Failed("等待系统完成安装超时（安装会话可能仍在处理，请稍后在设备上确认）".into());
+    }
+    let lower = text.to_ascii_lowercase();
+    if out.ok && lower.contains("success") && !lower.contains("failure") {
+        SessionAttempt::Success
+    } else {
+        SessionAttempt::Failed(pick_failure_message(&lines, out.code))
+    }
+}
+
+/// Classic `adb install` / `adb install-multiple` streaming path used when the
+/// device does not support `pm install-create` sessions. Parses `[ 42%]` style
+/// progress lines when adb prints them; otherwise progress stays indeterminate.
+async fn install_via_stream(
+    app: &AppHandle,
+    state: &SharedState,
+    adb: &std::path::Path,
+    serial: &str,
+    files: &[(String, u64, String)],
+    allow_downgrade: bool,
+    token: &tokio_util::sync::CancellationToken,
+) -> (bool, bool, Vec<String>) {
+    emit_install_state(
+        app,
+        "installing",
+        "正在通过 adb install 安装…",
+        Some(serial),
+        None,
+        Some("install"),
+    );
+    let multiple = files.len() > 1;
+    let mut cmd = Command::new(adb);
+    cmd.arg("-s").arg(serial).arg(if multiple { "install-multiple" } else { "install" });
     cmd.args(["-r", "-t"]);
-    for f in &files {
-        cmd.arg(f);
+    if allow_downgrade {
+        cmd.arg("-d");
+    }
+    for (path, _, _) in files {
+        cmd.arg(path);
     }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -759,18 +1111,10 @@ pub async fn install_apk(
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
 
-    let spawn_result = cmd.spawn();
-    let mut child = match spawn_result {
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            finish_install_state(&app, &state, "error", &format!("无法启动 adb：{e}"), Some(&serial));
-            return Ok(InstallResult {
-                ok: false,
-                message: format!("无法启动 adb：{e}"),
-                cancelled: false,
-                launched: None,
-                output: Vec::new(),
-            });
+            return (false, false, vec![format!("无法启动 adb：{e}")]);
         }
     };
     let stdout = child.stdout.take();
@@ -819,16 +1163,10 @@ pub async fn install_apk(
             line = rx.recv(), if rx_open => {
                 match line {
                     Some(l) => {
-                        let l = l.trim().to_string();
-                        if l.is_empty() { continue; }
-                        output.push(l.clone());
-                        if output.len() > 500 { output.remove(0); }
-                        {
-                            let mut inner = state.inner.lock().unwrap();
-                            inner.install_logs.push_back(l.clone());
-                            while inner.install_logs.len() > 300 { inner.install_logs.pop_front(); }
+                        if let Some(p) = parse_install_percent(&l) {
+                            emit_install_state(app, "installing", "正在安装…", Some(serial), Some(p), Some("install"));
                         }
-                        let _ = app.emit("install-log", InstallLogPayload { line: l });
+                        record_install_line(app, state, l, &mut output);
                     }
                     None => { rx_open = false; }
                 }
@@ -836,22 +1174,99 @@ pub async fn install_apk(
         }
     }
 
-    let code = status.and_then(|s| s.code());
     let exit_ok = status.map(|s| s.success()).unwrap_or(false);
     let joined = output.join("\n").to_ascii_lowercase();
     let reported_success = joined.lines().any(|l| l.trim() == "success");
     let success = !cancelled && exit_ok && reported_success && !joined.contains("failure");
+    (success, cancelled, output)
+}
 
-    let message = if cancelled {
-        "已取消安装".to_string()
-    } else if success {
-        "安装成功".to_string()
-    } else {
-        pick_failure_message(&output, code)
+#[tauri::command]
+pub async fn install_apk(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    serial: String,
+) -> Result<InstallResult, String> {
+    let state = state.inner().clone();
+    if !valid_serial(&serial) {
+        return Err("设备序列号无效".into());
+    }
+    let (adb, apk, token) = {
+        let mut inner = state.inner.lock().unwrap();
+        if inner.installing {
+            return Err("已有安装任务正在进行，请稍候".into());
+        }
+        let Some(adb) = inner.adb_path.clone() else {
+            return Err("未找到 adb.exe，请先在“设置”中指定路径".into());
+        };
+        let Some(apk) = inner.current_apk.clone() else {
+            return Err("尚未选择安装包".into());
+        };
+        if !inner.devices.iter().any(|d| d.serial == serial && d.online) {
+            return Err("所选设备当前不在线，请刷新设备列表后重试".into());
+        }
+        if !std::path::Path::new(&apk.base_path).is_file() {
+            return Err("安装包临时文件已不存在，请重新选择安装包".into());
+        }
+        let token = tokio_util::sync::CancellationToken::new();
+        *state.install_cancel.lock().unwrap() = Some(token.clone());
+        inner.installing = true;
+        inner.install_logs.clear();
+        inner.config.last_device = Some(serial.clone());
+        let _ = inner.config.save();
+        (adb, apk, token)
+    };
+    let adb_path = std::path::PathBuf::from(&adb);
+
+    emit_install_state(&app, "installing", "正在准备安装…", Some(&serial), Some(0.0), Some("create"));
+
+    // Build the file list: base first, then splits with unique session names.
+    let mut files: Vec<(String, u64, String)> = Vec::new();
+    let base_size = std::fs::metadata(&apk.base_path).map(|m| m.len()).unwrap_or(0);
+    files.push((apk.base_path.clone(), base_size, "base.apk".to_string()));
+    for (i, s) in apk.splits.iter().enumerate() {
+        if !std::path::Path::new(&s.path).is_file() {
+            let msg = format!("分包文件已不存在：{}", s.name);
+            finish_install_state(&app, &state, "error", &msg, Some(&serial), None, Some("error"));
+            return Ok(InstallResult { ok: false, message: msg, cancelled: false, launched: None, output: Vec::new() });
+        }
+        let sz = std::fs::metadata(&s.path).map(|m| m.len()).unwrap_or(0);
+        files.push((s.path.clone(), sz, format!("split_{i}.apk")));
+    }
+    let total: u64 = files.iter().map(|f| f.1).sum();
+
+    // Allow a downgrade only when the device already has a *higher* versionCode
+    // than the package being installed (adb needs `-d`, otherwise it refuses).
+    let installed = adb::installed_package(&adb_path, &serial, &apk.package_name).await.ok().flatten();
+    let allow_downgrade = installed.as_ref().map(|i| i.version_code > apk.version_code).unwrap_or(false);
+
+    let attempt = install_via_session(&app, &state, &adb_path, &serial, &files, total, allow_downgrade, &token).await;
+    let (success, cancelled, message, output) = match attempt {
+        SessionAttempt::Success => (true, false, "安装成功".to_string(), Vec::new()),
+        SessionAttempt::Cancelled => (false, true, "已取消安装".to_string(), Vec::new()),
+        SessionAttempt::Failed(msg) => (false, false, msg.clone(), vec![msg]),
+        SessionAttempt::Unsupported(reason) => {
+            crate::logger::info(&format!(
+                "pm session install unavailable ({}), falling back to adb install",
+                reason.lines().next().unwrap_or("").trim()
+            ));
+            let (ok, cancelled, output) = install_via_stream(&app, &state, &adb_path, &serial, &files, allow_downgrade, &token).await;
+            let message = if cancelled {
+                "已取消安装".to_string()
+            } else if ok {
+                "安装成功".to_string()
+            } else {
+                pick_failure_message(&output, None)
+            };
+            (ok, cancelled, message, output)
+        }
     };
     crate::logger::info(&format!(
         "install {} to {}: {} ({})",
-        apk.package_name, serial, if success { "ok" } else { "failed" }, message
+        apk.package_name,
+        serial,
+        if success { "ok" } else if cancelled { "cancelled" } else { "failed" },
+        message
     ));
 
     let (auto_open, close_after) = {
@@ -861,12 +1276,12 @@ pub async fn install_apk(
 
     let mut launched: Option<bool> = None;
     if success {
-        // Refresh installed state / clear logs first.
-        finish_install_state(&app, &state, "success", &message, Some(&serial));
+        // Refresh installed state / clear logs first, bar reaches 100%.
+        finish_install_state(&app, &state, "success", &message, Some(&serial), Some(100.0), Some("done"));
         if auto_open {
             if let Some(component) = apk.launchable_activity.clone() {
                 tokio::time::sleep(Duration::from_millis(1000)).await;
-                let (ok, text) = adb::launch_component(&adb, &serial, &component).await;
+                let (ok, text) = adb::launch_component(&adb_path, &serial, &component).await;
                 launched = Some(ok);
                 crate::logger::info(&format!(
                     "auto launch {}: ok={} {}",
@@ -885,13 +1300,8 @@ pub async fn install_apk(
             }
         }
     } else {
-        finish_install_state(
-            &app,
-            &state,
-            if cancelled { "cancelled" } else { "error" },
-            &message,
-            Some(&serial),
-        );
+        let status = if cancelled { "cancelled" } else { "error" };
+        finish_install_state(&app, &state, status, &message, Some(&serial), None, Some(status));
     }
 
     Ok(InstallResult {
@@ -909,20 +1319,15 @@ fn finish_install_state(
     status: &str,
     message: &str,
     serial: Option<&str>,
+    percent: Option<f64>,
+    stage: Option<&str>,
 ) {
     {
         let mut inner = state.inner.lock().unwrap();
         inner.installing = false;
         *state.install_cancel.lock().unwrap() = None;
     }
-    let _ = app.emit(
-        "install-state",
-        InstallStatePayload {
-            status: status.to_string(),
-            message: message.to_string(),
-            serial: serial.map(|s| s.to_string()),
-        },
-    );
+    emit_install_state(app, status, message, serial, percent, stage);
 }
 
 #[tauri::command]
@@ -1468,4 +1873,21 @@ pub fn quit_app(app: AppHandle, state: State<'_, SharedState>) {
     }
     apk_core::cleanup_temp();
     app.exit(0);
+}
+
+// ───────────────────────────── file associations ─────────────────────────────
+
+#[tauri::command]
+pub fn get_file_association() -> Result<crate::win_assoc::FileAssocStatus, String> {
+    Ok(crate::win_assoc::status())
+}
+
+#[tauri::command]
+pub fn register_file_association() -> Result<crate::win_assoc::FileAssocStatus, String> {
+    crate::win_assoc::register()
+}
+
+#[tauri::command]
+pub fn unregister_file_association() -> Result<crate::win_assoc::FileAssocStatus, String> {
+    crate::win_assoc::unregister()
 }

@@ -30,6 +30,14 @@ interface Props {
 }
 
 type InstallUiStatus = "idle" | "installing" | "success" | "error" | "cancelled";
+type VersionRelation = "not_installed" | "outdated" | "same" | "newer" | "unknown" | "checking";
+type VerdictTone = "ok" | "info" | "warn" | "danger" | "muted";
+
+interface Verdict {
+  tone: VerdictTone;
+  title: string;
+  desc: string;
+}
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -61,17 +69,19 @@ export function InstallPage({
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
 
   const [installed, setInstalled] = useState<InstalledPackage | null>(null);
+  const [installedError, setInstalledError] = useState<string | null>(null);
   const [checkingInstalled, setCheckingInstalled] = useState(false);
   const [installedTick, setInstalledTick] = useState(0);
 
   const [installStatus, setInstallStatus] = useState<InstallUiStatus>("idle");
   const [installMessage, setInstallMessage] = useState("");
+  const [installPercent, setInstallPercent] = useState<number | null>(null);
+  const [installStage, setInstallStage] = useState("");
   const [logs, setLogs] = useState<string[]>([]);
   const [showLogs, setShowLogs] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [lastResult, setLastResult] = useState<InstallResult | null>(null);
 
-  const [showPerms, setShowPerms] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
 
   const logBoxRef = useRef<HTMLDivElement>(null);
@@ -97,18 +107,26 @@ export function InstallPage({
       if (p.status === "installing") {
         setInstallStatus("installing");
         setInstallMessage(p.message);
+        setInstallPercent(p.percent ?? null);
+        setInstallStage(p.stage ?? "");
       } else if (p.status === "success") {
         setInstallStatus("success");
         setInstallMessage(p.message);
+        setInstallPercent(100);
+        setInstallStage("done");
         setInstalledTick((t) => t + 1);
         void refreshSnapshot();
       } else if (p.status === "error") {
         setInstallStatus("error");
         setInstallMessage(p.message);
+        setInstallPercent(null);
+        setInstallStage("error");
         setShowLogs(true);
       } else if (p.status === "cancelled") {
         setInstallStatus("cancelled");
         setInstallMessage(p.message);
+        setInstallPercent(null);
+        setInstallStage("cancelled");
       }
     }).then((fn) => (u2 = fn));
     return () => {
@@ -126,6 +144,21 @@ export function InstallPage({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [droppedFile?.nonce]);
+
+  // ── external package replacement (Open with / file association / CLI) ──
+  useEffect(() => {
+    if (installStatus === "installing") return;
+    setInstallStatus("idle");
+    setInstallMessage("");
+    setInstallPercent(null);
+    setInstallStage("");
+    setLogs([]);
+    setShowLogs(false);
+    setLastResult(null);
+    setInstalled(null);
+    setInstalledError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apk]);
 
   // ── keep selected device valid; prefer the remembered last device ──
   useEffect(() => {
@@ -148,14 +181,18 @@ export function InstallPage({
   }, [selectedSerial]);
 
   // ── query installed version of the selected app on the selected device ──
+  // Only re-run when the APK, the selected serial or the refresh tick changes
+  // (not on every snapshot poll), so the device is not queried every 1.8s.
   useEffect(() => {
     let cancelled = false;
     if (!apk || !selectedSerial || !selectedDevice) {
       setInstalled(null);
+      setInstalledError(null);
       setCheckingInstalled(false);
       return;
     }
     setCheckingInstalled(true);
+    setInstalledError(null);
     api
       .getInstalledPackage(selectedSerial, apk.packageName)
       .then((r) => {
@@ -163,15 +200,17 @@ export function InstallPage({
         setInstalled(r);
         setCheckingInstalled(false);
       })
-      .catch(() => {
+      .catch((e) => {
         if (cancelled) return;
         setInstalled(null);
+        setInstalledError(errText(e));
         setCheckingInstalled(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [apk, selectedSerial, selectedDevice, installedTick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apk, selectedSerial, selectedDevice?.serial, installedTick]);
 
   // ── auto scroll install log ──
   useEffect(() => {
@@ -192,10 +231,13 @@ export function InstallPage({
       setApk(info);
       setInstallStatus("idle");
       setInstallMessage("");
+      setInstallPercent(null);
+      setInstallStage("");
       setLogs([]);
       setShowLogs(false);
       setLastResult(null);
       setInstalled(null);
+      setInstalledError(null);
       if (info.warnings?.length) {
         notify(`安装包已解析，但有 ${info.warnings.length} 条提示（可在“详情”中查看）`, "info");
       }
@@ -234,8 +276,11 @@ export function InstallPage({
       setUrl("");
       setInstallStatus("idle");
       setInstallMessage("");
+      setInstallPercent(null);
+      setInstallStage("");
       setLogs([]);
       setInstalled(null);
+      setInstalledError(null);
       notify("下载完成并解析成功", "success");
     } catch (e) {
       setApkError(errText(e));
@@ -251,6 +296,8 @@ export function InstallPage({
     if (selectedDevice.sdk != null && apk.minSdk > selectedDevice.sdk) return;
     setInstallStatus("installing");
     setInstallMessage("正在准备安装…");
+    setInstallPercent(0);
+    setInstallStage("create");
     setLogs([]);
     setShowLogs(true);
     setLastResult(null);
@@ -260,14 +307,18 @@ export function InstallPage({
       setInstallMessage(res.message);
       if (res.ok) {
         setInstallStatus("success");
+        setInstallPercent(100);
+        setInstallStage("done");
         setInstalledTick((t) => t + 1);
         notify(res.launched ? "安装成功，已启动应用" : "安装成功", "success");
         void refreshSnapshot();
       } else if (res.cancelled) {
         setInstallStatus("cancelled");
+        setInstallPercent(null);
         notify("已取消安装", "info");
       } else {
         setInstallStatus("error");
+        setInstallPercent(null);
         setShowLogs(true);
         notify(res.message, "error");
         setInstalledTick((t) => t + 1);
@@ -276,6 +327,7 @@ export function InstallPage({
       const msg = errText(e);
       setInstallStatus("error");
       setInstallMessage(msg);
+      setInstallPercent(null);
       setShowLogs(true);
       notify(msg, "error");
     }
@@ -309,27 +361,104 @@ export function InstallPage({
       navigator.clipboard
         .writeText(text)
         .then(() => notify(`已复制${what}`, "success"))
-        .catch(() => notify(`复制失败，请手动选择复制`, "error"));
+        .catch(() => notify("复制失败，请手动选择复制", "error"));
     } else {
       notify("当前环境不支持剪贴板", "error");
     }
   }
 
-  // ── derived install action ──
+  // ── version comparison against the selected device ──
   const blocked = !!(apk && selectedDevice?.sdk != null && apk.minSdk > selectedDevice.sdk);
-  const action: "install" | "update" | "reinstall" =
-    !installed || !apk
-      ? "install"
-      : installed.versionCode < apk.versionCode
-        ? "update"
-        : "reinstall";
+  const relation: VersionRelation = !selectedDevice
+    ? "unknown"
+    : checkingInstalled
+      ? "checking"
+      : installedError
+        ? "unknown"
+        : !installed
+          ? "not_installed"
+          : !apk
+            ? "unknown"
+            : installed.versionCode < apk.versionCode
+              ? "outdated"
+              : installed.versionCode === apk.versionCode
+                ? "same"
+                : "newer";
+  const deviceName = selectedDevice
+    ? selectedDevice.model || selectedDevice.serial
+    : selectedAnyDevice?.model || selectedSerial || "设备";
+
+  const verdict: Verdict = (() => {
+    if (!apk) return { tone: "muted", title: "", desc: "" };
+    if (!selectedDevice)
+      return { tone: "muted", title: "等待设备", desc: "没有在线的 Android 设备。请先在“设备管理”中连接设备。" };
+    if (blocked && selectedDevice.sdk != null)
+      return {
+        tone: "danger",
+        title: "设备版本不兼容",
+        desc: `设备 Android API ${selectedDevice.sdk} 低于应用要求的最低 API ${apk.minSdk}，无法安装。`,
+      };
+    if (checkingInstalled)
+      return {
+        tone: "info",
+        title: "正在比对设备上的版本…",
+        desc: `正在读取 ${deviceName} 上 ${apk.packageName} 的安装状态与版本信息。`,
+      };
+    if (installedError)
+      return {
+        tone: "warn",
+        title: "未能读取设备上的安装信息",
+        desc: `${installedError}。仍可尝试安装，实际结果以设备返回为准。`,
+      };
+    if (!installed)
+      return {
+        tone: "info",
+        title: "设备上未安装此应用",
+        desc: `将全新安装 v${apk.versionName}（versionCode ${apk.versionCode}）到 ${deviceName}。`,
+      };
+    const haveName = installed.versionName ? `v${installed.versionName}` : "未知版本名";
+    if (relation === "outdated")
+      return {
+        tone: "ok",
+        title: "发现新版本，可更新",
+        desc: `设备已安装 ${haveName}（versionCode ${installed.versionCode}），低于安装包的 v${apk.versionName}（${apk.versionCode}），共高 ${apk.versionCode - installed.versionCode} 个 versionCode。将升级并保留数据。`,
+      };
+    if (relation === "same")
+      return {
+        tone: "ok",
+        title: "版本相同，可重新安装",
+        desc: `设备上的版本与安装包一致（${haveName}，versionCode ${installed.versionCode}），将覆盖安装并保留数据。`,
+      };
+    return {
+      tone: "warn",
+      title: "设备上的版本更高，将降级安装",
+      desc: `设备已安装 ${haveName}（versionCode ${installed.versionCode}），高于安装包的 v${apk.versionName}（${apk.versionCode}）。将使用 adb -d 允许降级覆盖并保留数据；个别系统或签名限制可能导致失败。`,
+    };
+  })();
+
+  const verb =
+    relation === "outdated"
+      ? "更新"
+      : relation === "same"
+        ? "重新安装"
+        : relation === "newer"
+          ? "降级安装"
+          : "安装";
+  const idleAction: "install" | "update" | "reinstall" | "downgrade" =
+    relation === "outdated"
+      ? "update"
+      : relation === "same"
+        ? "reinstall"
+        : relation === "newer"
+          ? "downgrade"
+          : "install";
   const canInstall = !!apk && !!selectedDevice && !blocked && !checkingInstalled && !installing;
   const primaryIcon =
     installStatus === "installing"
       ? "clock"
-      : action === "install"
+      : idleAction === "install"
         ? "download"
-        : action === "update"
+        : idleAction === "update"
           ? "sparkles"
           : "refresh";
   const primaryLabel = installing
@@ -340,14 +469,7 @@ export function InstallPage({
         ? "等待设备"
         : checkingInstalled
           ? "检查中…"
-          : action === "install"
-            ? "安装"
-            : action === "update"
-              ? "更新"
-              : "重新安装";
-  const deviceName = selectedDevice
-    ? selectedDevice.model || selectedDevice.serial
-    : selectedAnyDevice?.model || selectedSerial || "设备";
+          : verb;
 
   const statusTitle =
     installStatus === "success"
@@ -356,24 +478,44 @@ export function InstallPage({
         ? "安装失败"
         : installStatus === "cancelled"
           ? "已取消安装"
-          : action === "install"
-            ? `安装 ${apk?.appName ?? ""}`
-            : action === "update"
-              ? `更新 ${apk?.appName ?? ""}`
-              : `重新安装 ${apk?.appName ?? ""}`;
+          : installStatus === "installing"
+            ? `正在${verb} ${apk?.appName ?? ""}`
+            : `${verb} ${apk?.appName ?? ""}`;
 
-  const statusSub = (() => {
-    if (!apk) return "";
-    if (blocked && selectedDevice?.sdk != null)
-      return `设备 Android API ${selectedDevice.sdk} 低于应用要求的最低 API ${apk.minSdk}，无法安装。`;
-    if (!selectedDevice) return "没有在线的 Android 设备。请先在“设备管理”中连接设备。";
-    if (checkingInstalled) return "正在检查设备上已安装的版本…";
-    if (action === "install")
-      return `设备上未安装此应用，将安装到 ${deviceName}${selectedDevice.androidVersion ? `（Android ${selectedDevice.androidVersion}）` : ""}。`;
-    if (action === "update")
-      return `设备上已安装 v${installed?.versionName ?? installed?.versionCode}（versionCode ${installed?.versionCode}），将升级到 v${apk.versionName}（${apk.versionCode}）。`;
-    return `设备上已安装 ${installed?.versionName ?? installed?.versionCode}（versionCode ${installed?.versionCode}），将覆盖安装并保留应用数据。`;
-  })();
+  const relationLabel: Record<VersionRelation, string> = {
+    not_installed: "未安装",
+    outdated: "可更新",
+    same: "版本相同",
+    newer: "设备版本更高",
+    unknown: "未知",
+    checking: "比对中",
+  };
+  const verdictIcon =
+    verdict.tone === "ok"
+      ? "check"
+      : verdict.tone === "info"
+        ? "info"
+        : verdict.tone === "muted"
+          ? "info"
+          : "alert";
+
+  const progressWidth =
+    installStatus === "success" || installStatus === "error"
+      ? "100%"
+      : installPercent != null
+        ? `${Math.min(100, Math.max(0, installPercent))}%`
+        : undefined;
+  const progressText = installing
+    ? installPercent != null
+      ? `${Math.round(installPercent)}%${installStage === "commit" ? " · 完成中" : installStage === "create" ? " · 准备中" : ""}`
+      : "安装中"
+    : installStatus === "success"
+      ? "100% · 成功"
+      : installStatus === "error"
+        ? "失败"
+        : installStatus === "cancelled"
+          ? "已取消"
+          : "";
 
   return (
     <div className="page install-page">
@@ -568,12 +710,13 @@ export function InstallPage({
           ) : null}
           <div className="drop-foot">
             <Icon name="shield" size={14} />
-            解析在本机完成，不上传任何文件。安装通过 ADB 执行。
+            解析在本机完成，不上传任何文件。安装通过 ADB 执行。也可在“设置”中把 APK 关联到本应用直接打开。
           </div>
         </div>
       ) : (
-        <div className="install-grid">
-          <section className="card app-card">
+        <div className="install-stack">
+          {/* ── concise package summary ── */}
+          <section className="card app-card brief-card">
             <div className="app-top">
               <div className="app-icon">
                 {apk.iconDataUrl ? (
@@ -585,6 +728,12 @@ export function InstallPage({
               <div className="app-info">
                 <div className="app-title-row">
                   <h2>{apk.appName}</h2>
+                  {apk.xposed ? (
+                    <span className="tag module" title="检测到 Xposed / LSPosed 模块声明">
+                      <Icon name="sparkles" size={12} />
+                      {apk.xposed.kind === "legacy" ? "旧版 Xposed 模块" : "Xposed 模块"}
+                    </span>
+                  ) : null}
                   {apk.isBundle ? (
                     <span className="tag accent">分包 · {apk.splits.length + 1} 个 APK</span>
                   ) : null}
@@ -599,12 +748,27 @@ export function InstallPage({
                     <Icon name="copy" size={14} />
                   </button>
                 </div>
-                <div className="chips">
-                  <span className="chip strong">v{apk.versionName}</span>
-                  <span className="chip">versionCode {apk.versionCode}</span>
-                  <span className="chip">minSdk {apk.minSdk}</span>
-                  <span className="chip">targetSdk {apk.targetSdk}</span>
+                <div className="app-brief">
+                  <span>
+                    v{apk.versionName} <em>（versionCode {apk.versionCode}）</em>
+                  </span>
+                  <span className="sep">·</span>
+                  <span>{formatBytes(apk.packageSize)}</span>
+                  <span className="sep">·</span>
+                  <span>minSdk {apk.minSdk}</span>
                 </div>
+                {apk.xposed ? (
+                  <div className="module-brief">
+                    <Icon name="sparkles" size={13} />
+                    <span>
+                      {apk.xposed.kind === "legacy"
+                        ? "旧版 Xposed 模块（assets/xposed_init）"
+                        : "Xposed / LSPosed 兼容模块"}
+                      {apk.xposed.description ? ` · ${apk.xposed.description}` : ""}
+                      {apk.xposed.scope.length > 0 ? ` · 作用域 ${apk.xposed.scope.length} 个应用` : ""}
+                    </span>
+                  </div>
+                ) : null}
               </div>
               <div className="app-side-actions">
                 <button className="btn ghost sm" onClick={pickFile} disabled={installing}>
@@ -617,62 +781,11 @@ export function InstallPage({
                 </button>
               </div>
             </div>
-
-            <div className="app-meta-grid">
-              <div className="meta-item">
-                <span className="meta-k">安装包大小</span>
-                <span className="meta-v">{formatBytes(apk.packageSize)}</span>
-              </div>
-              <div className="meta-item">
-                <span className="meta-k">支持架构</span>
-                <span className="meta-v">{apk.abis.length ? apk.abis.join(" · ") : "通用"}</span>
-              </div>
-              <div className="meta-item">
-                <span className="meta-k">启动入口</span>
-                <span className="meta-v mono" title={apk.launchableActivity ?? ""}>
-                  {apk.launchableActivity ? apk.launchableActivity.split("/").pop() : "无"}
-                </span>
-              </div>
-              <div className="meta-item">
-                <span className="meta-k">安装位置</span>
-                <span className="meta-v">设备用户空间（ADB）</span>
-              </div>
-            </div>
-
-            <div className="perm-block">
-              <div className="perm-head">
-                <span className="section-label">
-                  <Icon name="shield" size={15} />
-                  权限
-                </span>
-                <span className="perm-count">{apk.permissions.length} 项</span>
-                {apk.permissions.length > 3 ? (
-                  <button className="link-btn" onClick={() => setShowPerms(true)}>
-                    查看全部
-                    <Icon name="chevronRight" size={14} />
-                  </button>
-                ) : null}
-              </div>
-              <div className="perm-chips">
-                {apk.permissions.slice(0, 3).map((p) => (
-                  <span key={p} className="perm-chip" title={p}>
-                    {friendlyPermission(p)}
-                  </span>
-                ))}
-                {apk.permissions.length > 3 ? (
-                  <button className="perm-chip more" onClick={() => setShowPerms(true)}>
-                    +{apk.permissions.length - 3}
-                  </button>
-                ) : null}
-                {apk.permissions.length === 0 ? (
-                  <span className="muted small">该应用未声明权限</span>
-                ) : null}
-              </div>
-            </div>
           </section>
 
+          {/* ── device comparison + install action ── */}
           <section className="card action-card">
-            <div className="action-head">
+            <div className="action-head compact">
               <div className={`action-icon ${installStatus === "success" ? "ok" : installStatus === "error" ? "err" : ""}`}>
                 <Icon
                   name={
@@ -680,20 +793,82 @@ export function InstallPage({
                       ? "check"
                       : installStatus === "error"
                         ? "alert"
-                        : action === "install"
+                        : idleAction === "install"
                           ? "download"
-                          : action === "update"
+                          : idleAction === "update"
                             ? "sparkles"
                             : "refresh"
                   }
-                  size={24}
+                  size={22}
                 />
               </div>
               <div className="action-titles">
                 <div className="action-title">{statusTitle}</div>
-                <div className={`action-sub ${blocked ? "danger" : ""}`}>{statusSub}</div>
               </div>
             </div>
+
+            <div className="compare-card">
+              <div className="compare-row">
+                <span className="compare-k">当前设备</span>
+                <span className="compare-v">
+                  {selectedDevice ? (
+                    <>
+                      <strong>{deviceName}</strong>
+                      <span className="muted">
+                        {" "}
+                        · {selectedDevice.wireless ? "无线" : "USB"}
+                        {selectedDevice.androidVersion ? ` · Android ${selectedDevice.androidVersion}` : ""}
+                        {selectedDevice.sdk ? ` · API ${selectedDevice.sdk}` : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="muted">未连接设备</span>
+                  )}
+                </span>
+              </div>
+              <div className="compare-row">
+                <span className="compare-k">安装包版本</span>
+                <span className="compare-v">
+                  <strong>v{apk.versionName}</strong>
+                  <span className="mono muted"> versionCode {apk.versionCode}</span>
+                </span>
+              </div>
+              <div className="compare-row">
+                <span className="compare-k">设备已安装</span>
+                <span className="compare-v">
+                  {checkingInstalled ? (
+                    <span className="muted">正在读取…</span>
+                  ) : installedError ? (
+                    <span className="text-warn">未知（读取失败）</span>
+                  ) : installed ? (
+                    <>
+                      <strong>{installed.versionName ? `v${installed.versionName}` : "未知版本名"}</strong>
+                      <span className="mono muted"> versionCode {installed.versionCode}</span>
+                      {relation === "outdated" ? (
+                        <span className="delta up">安装包高 {apk.versionCode - installed.versionCode} 个 versionCode</span>
+                      ) : relation === "newer" ? (
+                        <span className="delta down">安装包低 {installed.versionCode - apk.versionCode} 个 versionCode</span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="muted">未安装</span>
+                  )}
+                </span>
+                <span className={`compare-result cr-${relation}`}>{relationLabel[relation]}</span>
+              </div>
+            </div>
+
+            {verdict.title ? (
+              <div className={`verdict v-${verdict.tone}`}>
+                <span className="verdict-icon">
+                  <Icon name={verdictIcon} size={15} />
+                </span>
+                <div className="verdict-text">
+                  <strong>{verdict.title}</strong>
+                  <span>{verdict.desc}</span>
+                </div>
+              </div>
+            ) : null}
 
             {blocked ? (
               <div className="banner warn inner">
@@ -713,21 +888,13 @@ export function InstallPage({
                   取消安装
                 </button>
               ) : (
-                <button
-                  className="btn primary lg grow"
-                  onClick={handleInstall}
-                  disabled={!canInstall}
-                >
+                <button className="btn primary lg grow" onClick={handleInstall} disabled={!canInstall}>
                   <Icon name={primaryIcon} size={18} />
                   {primaryLabel}
                 </button>
               )}
               {installStatus === "success" && apk.launchableActivity ? (
-                <button
-                  className="btn lg"
-                  onClick={launchInstalled}
-                  disabled={!selectedDevice || launching}
-                >
+                <button className="btn lg" onClick={launchInstalled} disabled={!selectedDevice || launching}>
                   <Icon name="play" size={16} />
                   {launching ? "启动中…" : "启动应用"}
                 </button>
@@ -737,7 +904,7 @@ export function InstallPage({
             {installStatus !== "idle" ? (
               <div className="install-progress-block">
                 <div className="progress-row">
-                  <div className={`progress ${installing ? "indeterminate" : ""}`}>
+                  <div className={`progress ${installing && installPercent == null ? "indeterminate" : ""}`}>
                     <div
                       className={`progress-fill ${
                         installStatus === "success"
@@ -746,17 +913,13 @@ export function InstallPage({
                             ? "err"
                             : "accent"
                       }`}
-                      style={{
-                        width: installStatus === "success" || installStatus === "error" ? "100%" : undefined,
-                      }}
+                      style={{ width: progressWidth }}
                     />
                   </div>
-                  <span className={`progress-label st-${installStatus}`}>
-                    {installing ? "正在安装" : installStatus === "success" ? "成功" : installStatus === "error" ? "失败" : "已取消"}
-                  </span>
+                  <span className={`progress-label st-${installStatus}`}>{progressText}</span>
                 </div>
                 <div className="install-message">{installMessage}</div>
-                {(logs.length > 0 || lastResult?.output?.length) ? (
+                {logs.length > 0 || lastResult?.output?.length ? (
                   <div className="log-head">
                     <span>
                       <Icon name="terminal" size={14} /> 安装日志（{logs.length || lastResult?.output.length || 0}）
@@ -789,55 +952,14 @@ export function InstallPage({
             <div className="action-foot">
               <span className="foot-item">
                 <Icon name="info" size={13} />
-                使用 <code>adb install -r -t</code>
-                {apk.isBundle ? " / install-multiple" : ""}（保留数据、允许测试包）
+                流式安装：<code>pm install-create → install-write → install-commit</code>（逐字节进度）；设备不支持时回退{" "}
+                <code>adb install -r -t</code>
+                {relation === "newer" ? "，降级时追加 -d" : ""}
               </span>
             </div>
           </section>
         </div>
       )}
-
-      {/* permissions modal */}
-      <Modal
-        open={showPerms && !!apk}
-        title={apk ? `${apk.appName} 的权限` : ""}
-        subtitle={apk ? `共 ${apk.permissions.length} 项 · 来自 AndroidManifest.xml` : undefined}
-        onClose={() => setShowPerms(false)}
-        width={560}
-      >
-        {apk ? (
-          <>
-            <div className="perm-list">
-              {apk.permissions.map((p, i) => (
-                <div className="perm-row" key={p}>
-                  <span className="perm-idx">{i + 1}</span>
-                  <div className="perm-text">
-                    <div className="perm-name">{friendlyPermission(p)}</div>
-                    <div className="perm-raw">{p}</div>
-                  </div>
-                </div>
-              ))}
-              {apk.permissions.length === 0 ? (
-                <div className="muted">该应用未声明任何权限。</div>
-              ) : null}
-            </div>
-            {apk.features.length > 0 ? (
-              <>
-                <div className="section-label" style={{ marginTop: 18 }}>
-                  <Icon name="sparkles" size={15} /> 硬件 / 软件特性
-                </div>
-                <div className="perm-chips" style={{ marginTop: 8 }}>
-                  {apk.features.map((f) => (
-                    <span key={f} className="perm-chip" title={f}>
-                      {f.replace("android.hardware.", "").replace("android.software.", "")}
-                    </span>
-                  ))}
-                </div>
-              </>
-            ) : null}
-          </>
-        ) : null}
-      </Modal>
 
       {/* details modal */}
       <Modal
@@ -845,7 +967,7 @@ export function InstallPage({
         title={apk ? `${apk.appName} · 安装包详情` : ""}
         subtitle={apk ? apk.packagePath : undefined}
         onClose={() => setShowDetails(false)}
-        width={640}
+        width={680}
       >
         {apk ? (
           <div className="details-body">
@@ -888,6 +1010,61 @@ export function InstallPage({
               ) : null}
             </div>
 
+            {/* Xposed / LSPosed module detection */}
+            {apk.xposed ? (
+              <>
+                <div className="section-label" style={{ marginTop: 18 }}>
+                  <Icon name="sparkles" size={15} /> Xposed / LSPosed 模块检测
+                </div>
+                <div className="module-panel">
+                  <div className="detail-grid">
+                    <DetailRow label="模块类型">
+                      {apk.xposed.kind === "legacy" ? "旧版 Xposed 模块（仅 assets/xposed_init）" : "Xposed 模块（LSPosed / LSPatch 兼容）"}
+                    </DetailRow>
+                    <DetailRow label="声明方式">
+                      {apk.xposed.declared ? "AndroidManifest 中 xposedmodule=true" : "未声明 xposedmodule"}
+                      {apk.xposed.hasInitAsset ? " + assets/xposed_init" : ""}
+                    </DetailRow>
+                    {apk.xposed.description ? <DetailRow label="模块描述">{apk.xposed.description}</DetailRow> : null}
+                    {apk.xposed.minVersion ? (
+                      <DetailRow label="最低框架版本">xposedminversion = {apk.xposed.minVersion}</DetailRow>
+                    ) : null}
+                    <DetailRow label="初始化入口">
+                      {apk.xposed.initEntries.length ? (
+                        <div className="code-list">
+                          {apk.xposed.initEntries.map((c) => (
+                            <code key={c}>{c}</code>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="muted">未在 assets/xposed_init 中列出入口类</span>
+                      )}
+                    </DetailRow>
+                    <DetailRow label={`作用域（${apk.xposed.scope.length}）`}>
+                      {apk.xposed.scope.length ? (
+                        <div className="perm-chips">
+                          {apk.xposed.scope.map((p) => (
+                            <span className="perm-chip mono" key={p} title={p}>
+                              {p}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="muted">未声明作用域（xposedscope），或为动态作用域</span>
+                      )}
+                    </DetailRow>
+                  </div>
+                  <div className="module-hint">
+                    该 APK 声明为 Xposed 模块。如果设备未安装 Xposed / LSPosed 等框架，安装后通常不会产生效果，也没有可启动的界面。
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="module-none">
+                <Icon name="info" size={14} /> 未检测到 Xposed / LSPosed 模块声明（无 xposedmodule 元数据，无 assets/xposed_init）。
+              </div>
+            )}
+
             {apk.isBundle && apk.splits.length > 0 ? (
               <>
                 <div className="section-label" style={{ marginTop: 18 }}>
@@ -910,6 +1087,37 @@ export function InstallPage({
                       <span className="mono muted">{s.splitName || "—"}</span>
                       <span>{formatBytes(s.size)}</span>
                     </div>
+                  ))}
+                </div>
+              </>
+            ) : null}
+
+            <div className="section-label" style={{ marginTop: 18 }}>
+              <Icon name="shield" size={15} /> 权限（{apk.permissions.length}）
+            </div>
+            <div className="perm-list">
+              {apk.permissions.map((p, i) => (
+                <div className="perm-row" key={p}>
+                  <span className="perm-idx">{i + 1}</span>
+                  <div className="perm-text">
+                    <div className="perm-name">{friendlyPermission(p)}</div>
+                    <div className="perm-raw">{p}</div>
+                  </div>
+                </div>
+              ))}
+              {apk.permissions.length === 0 ? <div className="muted">该应用未声明任何权限。</div> : null}
+            </div>
+
+            {apk.features.length > 0 ? (
+              <>
+                <div className="section-label" style={{ marginTop: 18 }}>
+                  <Icon name="sparkles" size={15} /> 硬件 / 软件特性
+                </div>
+                <div className="perm-chips" style={{ marginTop: 8 }}>
+                  {apk.features.map((f) => (
+                    <span key={f} className="perm-chip" title={f}>
+                      {f.replace("android.hardware.", "").replace("android.software.", "")}
+                    </span>
                   ))}
                 </div>
               </>

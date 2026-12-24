@@ -142,7 +142,10 @@ export default function App() {
       })
       .catch(() => {});
     listen<ApkInfo>("apk-inspected", (e) => {
+      // A file opened through "Open with" / file association / second instance
+      // replaces the current package and jumps back to the install page.
       setApk(e.payload);
+      setPage("install");
     }).then((fn) => {
       if (alive) u1 = fn;
       else fn();

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "APK Installer RS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "dev.apkinstaller.rs",
   "build": {
     "frontendDist": "../dist",
@@ -34,7 +34,7 @@
     "targets": ["nsis"],
     "publisher": "Sohoa",
     "shortDescription": "Android APK installer for Windows, written in Rust",
-    "longDescription": "A Rust rewrite of APK-Installer: install APK/APKS/XAPK/APKM packages over ADB, with automatic device detection, remembered wireless debugging devices, editable IP/port records and smart IP suggestions.",
+    "longDescription": "A Rust rewrite of APK-Installer: install APK/APKS/XAPK/APKM packages over ADB with real streaming progress, compare installed versions, detect Xposed/LSPosed modules, and open APK files directly with the app.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -44,7 +44,8 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese", "English"]
+        "languages": ["SimpChinese", "English"],
+        "installerHooks": "nsis/hooks.nsh"
       }
     }
   }

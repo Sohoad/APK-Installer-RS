@@ -4,6 +4,7 @@ import type {
   ApkInfo,
   AppConfig,
   AppMeta,
+  FileAssocStatus,
   InstalledPackage,
   InstallResult,
   IpSuggestion,
@@ -59,6 +60,9 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   revealApkFolder: (path: string) => invoke<void>("reveal_apk_folder", { path }),
   quitApp: () => invoke<void>("quit_app"),
+  getFileAssociation: () => invoke<FileAssocStatus>("get_file_association"),
+  registerFileAssociation: () => invoke<FileAssocStatus>("register_file_association"),
+  unregisterFileAssociation: () => invoke<FileAssocStatus>("unregister_file_association"),
 };
 
 export function errText(e: unknown): string {

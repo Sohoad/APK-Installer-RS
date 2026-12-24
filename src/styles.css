@@ -2837,3 +2837,328 @@ html[data-theme="dark"] .seg-btn.active {
     display: none;
   }
 }
+
+/* ═══════════ v0.2: minimal install summary, version comparison, Xposed badge, progress ═══════════ */
+.install-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.brief-card {
+  padding: 20px 24px 18px;
+}
+.brief-card .app-icon {
+  width: 76px;
+  height: 76px;
+  border-radius: 20px;
+}
+.app-brief {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.app-brief em {
+  font-style: normal;
+  color: var(--text-3);
+}
+.app-brief .sep {
+  color: var(--text-3);
+  opacity: 0.7;
+}
+.module-brief {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 9px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, #8b5cf6 12%, transparent);
+  color: color-mix(in srgb, #7c3aed 82%, var(--text));
+  font-size: 12.3px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.module-brief svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.tag.module {
+  background: color-mix(in srgb, #8b5cf6 16%, transparent);
+  color: color-mix(in srgb, #7c3aed 85%, var(--text));
+  font-weight: 600;
+  gap: 4px;
+}
+.action-head.compact {
+  align-items: center;
+}
+.compare-card {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card-solid) 55%, transparent);
+  padding: 2px 14px;
+}
+.compare-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 13px;
+  min-height: 40px;
+}
+.compare-row:last-child {
+  border-bottom: none;
+}
+.compare-k {
+  flex: 0 0 82px;
+  color: var(--text-3);
+  font-size: 12.2px;
+  font-weight: 550;
+}
+.compare-v {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 3px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.compare-v strong {
+  font-weight: 650;
+}
+.compare-v .muted {
+  font-weight: 450;
+}
+.compare-result {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--muted-bg);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.compare-result.cr-not_installed,
+.compare-result.cr-checking {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.compare-result.cr-outdated,
+.compare-result.cr-same {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.compare-result.cr-newer {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.delta {
+  font-size: 11.3px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 6px;
+  margin-left: 4px;
+}
+.delta.up {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.delta.down {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.text-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+.verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--muted-bg);
+  border: 1px solid transparent;
+}
+.verdict-icon {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card-solid);
+  color: var(--text-2);
+  margin-top: 1px;
+}
+.verdict-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.55;
+}
+.verdict-text strong {
+  font-size: 13.2px;
+  font-weight: 660;
+}
+.verdict-text span {
+  font-size: 12.6px;
+  color: var(--text-2);
+  word-break: break-word;
+}
+.verdict.v-ok {
+  background: var(--ok-soft);
+}
+.verdict.v-ok .verdict-icon {
+  color: var(--ok);
+}
+.verdict.v-info {
+  background: var(--accent-soft);
+}
+.verdict.v-info .verdict-icon {
+  color: var(--accent-strong);
+}
+.verdict.v-warn {
+  background: var(--warn-soft);
+}
+.verdict.v-warn .verdict-icon {
+  color: var(--warn);
+}
+.verdict.v-danger {
+  background: var(--err-soft);
+}
+.verdict.v-danger .verdict-icon {
+  color: var(--err);
+}
+.install-progress-block .progress-label {
+  min-width: 96px;
+  white-space: nowrap;
+}
+.module-panel {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px 14px 12px;
+  background: color-mix(in srgb, #8b5cf6 6%, transparent);
+}
+.module-hint {
+  font-size: 12.3px;
+  color: var(--text-2);
+  line-height: 1.55;
+  padding-top: 2px;
+}
+.code-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.code-list code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  word-break: break-all;
+}
+.module-none {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  font-size: 12.3px;
+  color: var(--text-3);
+  line-height: 1.55;
+}
+.assoc-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--muted-bg);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.assoc-pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.assoc-pill.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.assoc-body {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.assoc-ext-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.assoc-label {
+  font-size: 12.3px;
+  color: var(--text-3);
+  font-weight: 550;
+}
+.assoc-exts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ext-chip {
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--muted-bg);
+  color: var(--text-3);
+}
+.ext-chip.on {
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 650;
+}
+.assoc-path {
+  font-size: 11.8px;
+  color: var(--text-3);
+  word-break: break-all;
+  line-height: 1.5;
+}
+.assoc-ok-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.4px;
+  color: var(--ok);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.assoc-ok-note svg {
+  flex: 0 0 auto;
+}
+.small-banner {
+  margin-bottom: 0 !important;
+}

@@ -43,10 +43,20 @@ impl Config {
     }
 }
 
+/// One entry of a complex (bag) resource, e.g. an array item.
+/// `name` is the map entry's resource id (often an android attr), `data_type`
+/// / `data` are the typed Res_value payload.
 #[derive(Debug, Clone, Copy)]
+pub struct BagItem {
+    pub name: u32,
+    pub data_type: u8,
+    pub data: u32,
+}
+
+#[derive(Debug, Clone)]
 pub enum EntryValue {
     Simple { data_type: u8, data: u32 },
-    Complex,
+    Complex(Vec<BagItem>),
 }
 
 #[derive(Debug, Clone)]
@@ -151,7 +161,7 @@ impl ResourceTable {
                 continue;
             };
             match value {
-                EntryValue::Complex => {}
+                EntryValue::Complex(_) => {}
                 EntryValue::Simple { data_type, data } => match *data_type {
                     TYPE_REFERENCE => {
                         if *data != 0 {
@@ -197,6 +207,66 @@ impl ResourceTable {
             }
         }
         None
+    }
+
+    /// Resolves an `@array/...` resource (complex bag entries) into its string
+    /// items. Used for `xposedscope`, where each item is a package name.
+    pub fn resolve_array(&self, id: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        self.collect_array_items(id, 0, &mut out);
+        out
+    }
+
+    fn collect_array_items(&self, id: u32, depth: u8, out: &mut Vec<String>) {
+        if depth > 6 || out.len() > 2000 {
+            return;
+        }
+        let pkg_id = (id >> 24) as u8;
+        let type_id = ((id >> 16) & 0xff) as u8;
+        let entry_idx = (id & 0xffff) as u16;
+        let Some(pkg) = self.packages.get(&pkg_id) else { return };
+        let Some(chunks) = pkg.types.get(&type_id) else { return };
+        // Prefer the default configuration; fall back to the first chunk that
+        // actually carries a complex bag for this entry.
+        let mut chosen: Option<&Vec<BagItem>> = None;
+        for chunk in chunks {
+            if let Some(EntryValue::Complex(items)) = chunk.entries.get(&entry_idx) {
+                if chosen.is_none() || chunk.config.is_default() {
+                    chosen = Some(items);
+                }
+                if chunk.config.is_default() {
+                    break;
+                }
+            }
+        }
+        let Some(items) = chosen else { return };
+        for item in items {
+            match item.data_type {
+                TYPE_STRING => {
+                    if let Some(s) = self.strings.get(item.data as usize) {
+                        let s = s.trim();
+                        if !s.is_empty() && !out.iter().any(|x| x == s) {
+                            out.push(s.to_string());
+                        }
+                    }
+                }
+                TYPE_REFERENCE => {
+                    if item.data != 0 {
+                        let before = out.len();
+                        self.collect_array_items(item.data, depth + 1, out);
+                        if out.len() == before {
+                            if let Some(s) = self.resolve_string(item.data) {
+                                let s = s.trim();
+                                if !s.is_empty() && !out.iter().any(|x| x == s) {
+                                    out.push(s.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Collects all file-like string values for a resource id (used for
@@ -319,7 +389,22 @@ fn parse_entry(data: &[u8], at: usize, end: usize) -> Option<EntryValue> {
     }
     let entry_size = u16_at(data, at)? as usize;
     if flags & ENTRY_FLAG_COMPLEX != 0 {
-        return Some(EntryValue::Complex);
+        // ResTable_map_entry: entry header (8) + parent (4) + count (4), then
+        // `count` ResTable_map records (name u32 + Res_value 8 bytes each).
+        let count = u32_at(data, at + 12)? as usize;
+        let maps_at = at + entry_size.max(16);
+        if count > 100_000 || maps_at.saturating_add(count.saturating_mul(12)) > end {
+            return Some(EntryValue::Complex(Vec::new()));
+        }
+        let mut items = Vec::with_capacity(count);
+        for i in 0..count {
+            let m = maps_at + i * 12;
+            let name = u32_at(data, m)?;
+            let data_type = u8_at(data, m + 7)?;
+            let data_val = u32_at(data, m + 8)?;
+            items.push(BagItem { name, data_type, data: data_val });
+        }
+        return Some(EntryValue::Complex(items));
     }
     let value_at = at + entry_size.max(8);
     if value_at + 8 > end {

@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "apk-installer-rs"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "apk-core",
  "base64 0.22.1",

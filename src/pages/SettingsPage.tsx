@@ -437,20 +437,20 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
           </div>
           <div className="about-text">
             <div className="about-title">
-              APK 安装器 <span className="tag accent">Rust 复刻版 v{meta?.version ?? "0.4.1"}</span>
+              APK 安装器 <span className="tag accent">v{meta?.version ?? "0.4.2"}</span>
             </div>
             <div className="about-desc">
               <a
                 href="#"
                 onClick={(e) => {
                   e.preventDefault();
-                  void quiet(() => api.openUrl("https://github.com/Paving-Base/APK-Installer"));
+                  void quiet(() => api.openUrl("https://github.com/Sohoad/APK-Installer-RS"));
                 }}
               >
-                Paving-Base/APK-Installer
+                Sohoad/APK-Installer-RS
               </a>{" "}
-              的 Rust 重写版本：Tauri v2 + React 界面，APK / 分包解析、Xposed 模块检测与安装进度完全由内置的 Rust
-              后端完成（不依赖 aapt）。按需求移除了 WSA 管理，强化了无线调试设备的记录、状态显示与 IP 自动推测。
+              — Windows 上的 APK / 分包安装器：Tauri v2 + React 界面，APK / 分包解析、Xposed 模块检测与安装进度由内置的
+              Rust 后端完成（不依赖 aapt）。支持文件关联、小窗 / 完整窗口、自绘标题栏、无线调试设备记录与 IP 自动推测。
             </div>
             <div className="about-meta">
               <div>
@@ -473,9 +473,9 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
           </button>
           <button
             className="btn sm"
-            onClick={() => void quiet(() => api.openUrl("https://github.com/Paving-Base/APK-Installer"))}
+            onClick={() => void quiet(() => api.openUrl("https://github.com/Sohoad/APK-Installer-RS"))}
           >
-            <Icon name="external" size={15} /> 原项目 GitHub
+            <Icon name="external" size={15} /> 本项目 GitHub
           </button>
           <span className="grow" />
           <button className="btn sm danger-ghost" onClick={() => setConfirmQuit(true)}>
@@ -507,6 +507,5 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
     </div>
   );
 }
-
 
 

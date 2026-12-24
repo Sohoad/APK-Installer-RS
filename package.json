@@ -1,9 +1,9 @@
 {
   "name": "apk-installer-rs",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "type": "module",
-  "description": "APK Installer for Windows — Rust rewrite (Tauri v2 + React)",
+  "description": "APK Installer RS — Windows APK/bundle installer (Tauri v2 + React + Rust)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -24,7 +24,6 @@
     "vite": "^6.0.5"
   }
 }
-
 
 
 

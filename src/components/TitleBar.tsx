@@ -43,7 +43,7 @@ export function TitleBar({ compact, onExpand }: Props) {
         {compact ? (
           <span className="compact-badge">简约安装</span>
         ) : (
-          <span className="tb-version">Rust 复刻版</span>
+          <span className="tb-version">Android 安装工具</span>
         )}
       </div>
       <div className="tb-controls" data-no-drag>

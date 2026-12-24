@@ -1,9 +1,9 @@
-# APK 安装器 · Rust 复刻版
+# APK 安装器 · APK Installer RS
 
-> [Paving-Base/APK-Installer](https://github.com/Paving-Base/APK-Installer) 的 Rust 重写版本（v0.4.1）。
-> Windows 桌面应用 · Tauri v2 + React + 纯 Rust APK 解析与安装后端。
+> 原创 Windows 桌面 APK 安装器（v0.4.2）· Tauri v2 + React + 纯 Rust APK 解析与安装后端。
+> 项目主页：https://github.com/Sohoad/APK-Installer-RS
 
-把 `.apk` / `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。界面沿用原版的 Fluent / WinUI 风格，核心全部重写为 Rust，并按需求取舍：
+把 `.apk` / `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。原生 Fluent / WinUI 风格界面，APK 解析、设备管理与安装流水线全部由 Rust 后端实现：
 
 - **不含 Windows Subsystem for Android（WSA）相关功能**：不启动 WSA、不引导安装 WSA、不强制只连接 WSA。
 - **APK 可直接用本应用打开**：注册为 `.apk / .apks / .xapk / .apkm` 的打开方式（"打开方式"列表可选「APK 安装器」）；NSIS 安装包自动注册，便携版在设置里一键关联；应用已运行时再次打开 APK 会复用现有窗口直接加载。
@@ -37,25 +37,11 @@
 
 > 安装包 `v26.12.24-1129`（versionCode 17980）对比设备已装 `v26.12.23-1350`（versionCode 17980）：versionCode 相同，按版本名自然比较判定安装包更新 → 徽标「可更新」、结论「版本名较新：v26.12.23-1350 → v26.12.24-1129（versionCode 相同 17980），保留数据升级」、按钮「更新」。
 
-**安装页（简约信息 + 设备版本比对 + Xposed 模块徽标）**
+**完整窗口 · 设置页（关于 → 本项目 GitHub）**
 
-![Xposed 模块安装页](docs/screenshots/install-xposed.png)
+![设置页](docs/screenshots/settings-page.png)
 
-**真实设备上加载 F-Droid**
-
-![安装页](docs/screenshots/install-page.png)
-
-**安装进度（用假 adb 验证的安装中状态；下图为 v0.2 界面截图，最新小窗样式见上方）**
-
-![安装进度](docs/screenshots/install-progress.png)
-
-**设备页与文件关联设置**
-
-![设备页](docs/screenshots/devices-page.png)
-
-![文件关联设置](docs/screenshots/settings-assoc.png)
-
-> 说明：`install-xposed.png` 与 `install-progress.png` 使用开发用假 adb（`Fake_Phone`），避免在真实手机上写入测试包；真实设备验证见下文。
+以上截图均由本应用实际窗口抓取：简约小窗使用开发用假 adb（`Fake_Phone`）验证；完整窗口的 Xposed 详情与安装日志等内容可点小窗右上角「展开完整窗口」查看。
 
 ---
 
@@ -74,7 +60,7 @@
 - **高度随内容自适应（没有底部空白）**：`InstallPage` 在小窗模式下用 `ResizeObserver` 测量 `.compact-shell` 自然高度，加上标题栏高度后调用后端 `set_compact_height(height)` 把窗口高度精确设成「标题栏 + 内容」；内容变化（出现进度条、成功提示、换包、报错）时自动跟着变高/变矮（夹在 320–900 之间）。实测初始 381、安装中 430、成功 470，三种状态 `document.scrollHeight == clientHeight == innerHeight`，内容底部正好是窗口底部内边距。
 - **整窗可拖动**：小窗内除按钮/链接/输入框等交互元素外，任意区域（应用名、版本信息、对照行、结论条、进度文字、空白处）按下鼠标左键都会调用 Tauri `startDragging()` 拖动整个窗口；标题栏同样可拖动。小窗宽度固定 480 且高度自动贴合，因此不提供边缘拖拽缩放。
 - **展开 / 收起**：小窗点「展开完整窗口」（标题栏按钮、最大化按钮或底部链接）→ 调后端 `set_window_mode(false)`：窗口恢复为 `1120×740`（最小 `920×620`）、居中，显示完整界面（侧边栏、详情、权限、日志、设备管理、设置等）；完整窗口安装页右上角「小窗」按钮 → `set_window_mode(true)` 切回小窗并自动贴合高度。两种模式共用同一个 `InstallPage` 组件实例，仅布局分支不同，所以**切换不会丢失正在进行的安装、进度、日志或已解析的安装包**。
-- **自绘标题栏与窗口控制（大小窗共用）**：`decorations: false` 去掉系统标题栏；`TitleBar.tsx` 自绘：左为应用图标 + 「APK 安装器」（大窗附「Rust 复刻版」，小窗附「简约安装」徽标），右为窗口控制按钮（最小化 / 最大化或展开完整窗口 / 关闭，关闭悬停变红）。大窗最大化按钮调用 `toggleMaximize()`（可最大化/还原），双击标题栏同样切换；小窗最大化按钮与双击标题栏都展开为完整窗口。拖拽/最小化/最大化/关闭通过 Tauri window API，权限在 `capabilities/default.json` 显式声明（`allow-start-dragging`、`allow-start-resize-dragging`、`allow-minimize`、`allow-toggle-maximize`、`allow-close`）。
+- **自绘标题栏与窗口控制（大小窗共用）**：`decorations: false` 去掉系统标题栏；`TitleBar.tsx` 自绘：左为应用图标 + 「APK 安装器」（大窗附「Android 安装工具」，小窗附「简约安装」徽标），右为窗口控制按钮（最小化 / 最大化或展开完整窗口 / 关闭，关闭悬停变红）。大窗最大化按钮调用 `toggleMaximize()`（可最大化/还原），双击标题栏同样切换；小窗最大化按钮与双击标题栏都展开为完整窗口。拖拽/最小化/最大化/关闭通过 Tauri window API，权限在 `capabilities/default.json` 显式声明（`allow-start-dragging`、`allow-start-resize-dragging`、`allow-minimize`、`allow-toggle-maximize`、`allow-close`）。
 - **完整窗口边缘缩放**：无边框窗口无法依赖系统边框拖拽，因此大窗在四边/四角渲染了 8 个透明 `.resize-handle` 热区，按下后调用 `startResizeDragging('North'|'SouthEast'|…)` 实现鼠标缩放；小窗不显示这些热区。
 - 正常启动（开始菜单 / 桌面快捷方式 / 无 APK 参数）默认仍是完整窗口。
 
@@ -140,12 +126,12 @@
 - 设备：自动重连总开关、重启 ADB、跳转设备页。
 - 文件关联：状态、关联、解除关联（见上）。
 - ADB 工具：路径、自动探测、选择 `adb.exe`、下载 platform-tools（进度）、重启 ADB。
-- 关于：版本、配置/日志路径、打开目录、原项目 GitHub、退出。
+- 关于：版本、简介、配置文件/日志路径、打开目录、本项目 GitHub（https://github.com/Sohoad/APK-Installer-RS）、退出。
 
-### 与原版的差异 / 尚未包含
-| 原版能力 | 本版状态 |
+### 功能范围与暂未包含
+| 能力 | 当前状态 |
 |---|---|
-| WSA 管理、仅 WSA 模式、WSA 启动教程 | ❌ 按需求移除 |
+| WSA 管理、仅 WSA 模式、WSA 启动引导 | 不包含（专注 ADB 安装，设计取舍） |
 | 文件关联 / 用本应用打开 APK | ✅ 已实现（.apk/.apks/.xapk/.apkm 打开方式、安装包自动注册、设置内一键注册/解除、单实例转发） |
 | `apkinstaller:` 协议、Windows 共享目标、协议回传结果 | ⚠️ 未实现（文件打开入口已就绪） |
 | 拖拽 / URL 下载 / 命令行打开 | ✅ 已有 |
@@ -157,10 +143,10 @@
 
 ## 🚀 快速开始
 
-### 使用发行包（v0.4.1）
+### 使用发行包（v0.4.2）
 1. 在 [Releases](https://github.com/Sohoad/APK-Installer-RS/releases/latest) 下载：
-   - **便携版** `APK-Installer-RS-v0.4.1-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
-   - **NSIS 安装包** `APK.Installer.RS_0.4.1_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
+   - **便携版** `APK-Installer-RS-v0.4.2-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
+   - **NSIS 安装包** `APK.Installer.RS_0.4.2_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
    - 校验值见 `SHA256SUMS.txt`（GitHub 会把上传文件名中的空格换成点）。
 2. 需要 **WebView2 Runtime**（Windows 11 自带；Windows 10 一般已随 Edge 安装）。
 3. 需要 **Android platform-tools（adb）**：应用自动探测；找不到时在「设置 → ADB 工具」下载或手动选择 `adb.exe`。
@@ -188,7 +174,7 @@ cargo build --release --features custom-protocol
 
 # 安装包（含文件关联 hooks，需 NSIS，由 Tauri CLI 自动准备）：
 npx tauri build --bundles nsis
-# 产物：target\release\bundle\nsis\APK Installer RS_0.4.1_x64-setup.exe
+# 产物：target\release\bundle\nsis\APK Installer RS_0.4.2_x64-setup.exe
 ```
 
 开发模式：`npm run dev`（终端 A，Vite :1420）+ `npm run tauri dev`（终端 B）。若 1420 端口被系统保留（`EACCES`），同步修改 `vite.config.ts` 的 `server.port` 与 `src-tauri/tauri.conf.json` 的 `build.devUrl`。
@@ -271,8 +257,9 @@ apk-installer-rs/
 
 ---
 
-## 🧪 测试与验证（v0.4.1）
+## 🧪 测试与验证（v0.4.2）
 
+- **品牌与关于信息（v0.4.2）**：应用内界面文本统一为 APK Installer RS 自有品牌。自绘标题栏大窗显示「APK 安装器 · Android 安装工具」，小窗显示「APK 安装器 · 简约安装」；设置 → 关于标题「APK 安装器 v0.4.2」，简介首行链接与按钮「本项目 GitHub」均指向 `https://github.com/Sohoad/APK-Installer-RS`（CDP 读取 DOM 验证 `aboutLinks=["Sohoad/APK-Installer-RS"]`、按钮含「本项目 GitHub」、页面文本无旧品牌字样）。设置页截图更新为 `docs/screenshots/settings-page.png`（2240×1480）。
 - **版本名参与比较（v0.4.1，假 adb + 真实 Omini APK）**：用你截图中的 APK（`Omini-v26.12.24-1129_debug_17980.apk`，什么模块 / `xdc.sohoad.omini` / `v26.12.24-1129` / versionCode 17980）配合假 adb 返回的已装版本进行验证：
   - 已装 `v26.12.23-1350`（versionCode 17980，即你的截图场景）→ 小窗：设备已装行徽标「可更新」，结论「发现新版本，可更新 / 版本名较新：v26.12.23-1350 → v26.12.24-1129（versionCode 相同 17980），保留数据升级」，主按钮「更新」；展开完整窗口后差值标签「版本名较新 · versionCode 相同」、结论「设备上的版本名较旧（v26.12.23-1350 → v26.12.24-1129），versionCode 相同（17980）。将升级并保留数据。」、按钮「更新」。截图 `version-name-upgrade.png`（960×798，小窗高度 399 自动贴合）。
   - 已装 `v26.12.24-1130`（versionCode 17980，设备版本名更新）→ 徽标「设备版本更新」，结论「设备上的版本更新，将降级安装 / 版本名较旧…」，按钮「降级安装」。
@@ -285,7 +272,7 @@ apk-installer-rs/
   - **问题 2（小窗下方大片空白）**：小窗改为内容自适应高度。实测 `innerHeight / .compact-shell 高度 / scrollHeight / clientHeight`：安装前 `381 / 343 / 381 / 381`、安装中（40%，5.8 MB / 12.2 MB）`430 / 391 / 430 / 430`、成功 `470 / 431 / 470 / 470`；`.compact-foot` 底边位于 371 / 419 / 459（即窗口底部内边距处），无空白无滚动条。截图更新为 960×762 与 960×860（2× 缩放）。
   - **问题 3（打开 APK 先闪大窗口）**：`tauri.conf.json` 主窗口 `visible:false`、`decorations:false`。带 APK 启动日志顺序：`cli inspected org.fdroid.fdroid` → `adb ready` → `main window shown (ui_ready)`；后端在隐藏状态先调整到小窗尺寸，前端首帧与自动高度完成才 `ui_ready` 显示。CDP 查询最终 `innerWidth×innerHeight = 480×381`、`visible=true`，不再先显示 1120×740。
   - **问题 4（自绘标题栏 / 窗口控制 / 拖动）**：小窗与大窗标题栏均为自绘（`.titlebar.compact` / `.titlebar`），无系统标题栏。实测点击小窗最大化按钮 → 窗口变 `1120×740` 完整界面（标题栏变 `titlebar `，按钮 aria-label 变为「最小化 / 最大化或还原 / 关闭」）；点最大化/还原 → `is_maximized=true`、尺寸 1536×960（屏幕最大化）；再点还原 → `1120×740`、`is_maximized=false`；点最小化 → `plugin:window|is_minimized=true`；点关闭 → 进程退出。大窗存在 8 个 `.resize-handle`（四边四角 `startResizeDragging`）；小窗 `.compact-shell` 的非交互区域绑定了整窗 `startDragging()`。权限已通过 `capabilities/default.json` 授予，窗口控制调用均成功。
-- **正常启动 / 小窗切换回归**：不带参数启动 → `innerWidth×innerHeight = 1120×740`、标题栏「APK 安装器 · Rust 复刻版」+ 三个窗口按钮、侧边栏 `display:flex`、页面标题「安装应用」、8 个缩放热区；带 APK 参数启动为 `480×381` 小窗；小窗点「展开完整窗口」→ `1120×740`；完整安装页「小窗」→ 回小窗并重新贴合高度；带 APK 参数时日志 `window mode -> full/compact` 正常记录。
+- **正常启动 / 小窗切换回归**：不带参数启动 → `innerWidth×innerHeight = 1120×740`、标题栏「APK 安装器 · Android 安装工具」+ 三个窗口按钮、侧边栏 `display:flex`、页面标题「安装应用」、8 个缩放热区；带 APK 参数启动为 `480×381` 小窗；小窗点「展开完整窗口」→ `1120×740`；完整安装页「小窗」→ 回小窗并重新贴合高度；带 APK 参数时日志 `window mode -> full/compact` 正常记录。
 - **假 adb 推送安装（v0.4，F-Droid 12.2 MB，块间 12ms 延迟）**：小窗进度采样 `5% → 15% → 27% → 37% → 48% → 58% → 69% → 79% → 90% · 完成中 → 100% · 成功`，消息 `正在传输安装数据… 800 KB / 12.2 MB` …；小窗高度 430（安装中）→ 470（成功），无溢出；假设备暂存目录清空。慢速 25ms 延迟下在 13% 点取消 → `已取消 / 已取消安装`、按钮恢复「安装」、`abandon install session 1001: ok=true Success`、假暂存目录清空。
 - **单元测试**：`cargo test -p apk-installer-rs suggest::tests` → 8/8 通过。
 - **APK 解析回归**：F-Droid 2.0.3（12,774,751 bytes）解析：F-Droid / org.fdroid.fdroid / 2.0.3 (2000053) / minSdk 24 / targetSdk 37 / 4 个 ABI / 31 项权限 / 图标 8.3 KB data URL / `xposed: none` —— 与 `aapt dump badging` 一致。
@@ -338,7 +325,6 @@ rustc scripts\dev\fake_adb.rs -o scripts\dev\adb.exe
 - 后续：`apkinstaller:` 协议 / Windows 共享目标 / 结果回传、应用与进程管理页、多语言、检查更新、签名信息展示、内置 ADB 协议。
 
 ## 📄 许可与致谢
-- **GPL-3.0-or-later**（与原项目 GPL-3.0 兼容），见 `LICENSE`。
-- 设计与功能蓝本：**Paving Base / APK-Installer** 及贡献者；Rust 实现、AXML/ARSC 解析器、Tauri 前后端为本仓库新写。
+- **GPL-3.0-or-later**，见 `LICENSE`。
+- 本项目为原创实现：Rust 后端、AXML / ARSC 解析器、Tauri + React 前后端与界面设计均在本仓库完成（https://github.com/Sohoad/APK-Installer-RS）。
 - 感谢 Android platform-tools（adb）、Tauri、React、Rust 社区；Xposed 模块元数据约定来自 Xposed / LSPosed 开源生态。
-

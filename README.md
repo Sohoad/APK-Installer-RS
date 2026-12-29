@@ -254,49 +254,6 @@ apk-installer-rs/
 
 ---
 
-## 🧪 测试与验证（v0.4.2）
-
-- **品牌与关于信息（v0.4.2）**：应用内界面文本统一为 APK Installer RS 自有品牌。自绘标题栏大窗显示「APK 安装器 · Android 安装工具」，小窗显示「APK 安装器 · 简约安装」；设置 → 关于标题「APK 安装器 v0.4.2」，简介首行链接与按钮「本项目 GitHub」均指向 `https://github.com/Sohoad/APK-Installer-RS`（CDP 读取 DOM 验证 `aboutLinks=["Sohoad/APK-Installer-RS"]`、按钮含「本项目 GitHub」、页面文本无旧品牌字样）。设置页截图更新为 `docs/screenshots/settings-page.png`（2240×1480）。
-- **版本名参与比较（v0.4.1，假 adb + 真实 Omini APK）**：用你截图中的 APK（`Omini-v26.12.24-1129_debug_17980.apk`，什么模块 / `xdc.sohoad.omini` / `v26.12.24-1129` / versionCode 17980）配合假 adb 返回的已装版本进行验证：
-  - 已装 `v26.12.23-1350`（versionCode 17980，即你的截图场景）→ 小窗：设备已装行徽标「可更新」，结论「发现新版本，可更新 / 版本名较新：v26.12.23-1350 → v26.12.24-1129（versionCode 相同 17980），保留数据升级」，主按钮「更新」；展开完整窗口后差值标签「版本名较新 · versionCode 相同」、结论「设备上的版本名较旧（v26.12.23-1350 → v26.12.24-1129），versionCode 相同（17980）。将升级并保留数据。」、按钮「更新」。截图 `version-name-upgrade.png`（960×798，小窗高度 399 自动贴合）。
-  - 已装 `v26.12.24-1130`（versionCode 17980，设备版本名更新）→ 徽标「设备版本更新」，结论「设备上的版本更新，将降级安装 / 版本名较旧…」，按钮「降级安装」。
-  - 已装 `v26.12.24-1129`（code 与 name 都相同）→ 「版本相同 / 版本相同，可重新安装」，按钮「重新安装」。
-  - 已装 versionCode 17979（低于安装包）→ 仍按 versionCode 判定「可更新 / 更新」。
-  - `src/lib/version.ts` 纯函数断言全部通过：`v26.12.24-1129 > v26.12.23-1350`、`26.12.24-1129 < 26.12.24-1130`、`1.0 == 1.0.0`、`2.0 < 10.0`、`1.0.0-beta > 1.0.0-alpha`，以及 versionCode 不同时以 versionCode 优先的 6 组 `compareAppVersions` 用例。
-  - 真机连接窗口期曾用真实 M098FE + 该 Omini APK 打开验证：APK 解析为「什么模块 v26.12.24-1129（versionCode 17980）· 62.9 MB · minSdk 29」；随后手机无线调试再次离线，界面如实显示「等待设备」，版本名比较的界面回归由上述假 adb 场景完成。
-- **四项反馈问题的回归验证（v0.4，debug + release，WebView2 CDP / 真实 M098FE）**：
-  - **问题 1（真机安装失败）**：用用户截图中的追风 APK（`Zephyr-v26.12.24-0941_release_17980.apk`，3,532,089 bytes）在真实 M098FE 上点「重新安装」→ 小窗进度 `0% · 准备中` → `90% · 完成中` → `100% · 成功`，成功提示「追风 已安装到 M098FE。」；设备 `dumpsys package xdc.sohoad.zephyr.app` 确认 `versionCode=17980 versionName=26.12.24-0941`、`lastUpdateTime=2026-12-24 11:25:22`（已更新），`/data/local/tmp/apk-installer-rs-*` 无残留。另在真机安装 F-Droid（12.2 MB）验证长传输：进度采样 `0% → 8% → 14% → 23% → 31% → 49% → 60% → 85% → 90% · 完成中 → 100% · 成功`，设备确认 `versionCode=2000053 versionName=2.0.3`；随后已用 `adb uninstall org.fdroid.fdroid` 卸载测试包。根因与修复见上文「设备暂存会话安装」。
-  - **问题 2（小窗下方大片空白）**：小窗改为内容自适应高度。实测 `innerHeight / .compact-shell 高度 / scrollHeight / clientHeight`：安装前 `381 / 343 / 381 / 381`、安装中（40%，5.8 MB / 12.2 MB）`430 / 391 / 430 / 430`、成功 `470 / 431 / 470 / 470`；`.compact-foot` 底边位于 371 / 419 / 459（即窗口底部内边距处），无空白无滚动条。截图更新为 960×762 与 960×860（2× 缩放）。
-  - **问题 3（打开 APK 先闪大窗口）**：`tauri.conf.json` 主窗口 `visible:false`、`decorations:false`。带 APK 启动日志顺序：`cli inspected org.fdroid.fdroid` → `adb ready` → `main window shown (ui_ready)`；后端在隐藏状态先调整到小窗尺寸，前端首帧与自动高度完成才 `ui_ready` 显示。CDP 查询最终 `innerWidth×innerHeight = 480×381`、`visible=true`，不再先显示 1120×740。
-  - **问题 4（自绘标题栏 / 窗口控制 / 拖动）**：小窗与大窗标题栏均为自绘（`.titlebar.compact` / `.titlebar`），无系统标题栏。实测点击小窗最大化按钮 → 窗口变 `1120×740` 完整界面（标题栏变 `titlebar `，按钮 aria-label 变为「最小化 / 最大化或还原 / 关闭」）；点最大化/还原 → `is_maximized=true`、尺寸 1536×960（屏幕最大化）；再点还原 → `1120×740`、`is_maximized=false`；点最小化 → `plugin:window|is_minimized=true`；点关闭 → 进程退出。大窗存在 8 个 `.resize-handle`（四边四角 `startResizeDragging`）；小窗 `.compact-shell` 的非交互区域绑定了整窗 `startDragging()`。权限已通过 `capabilities/default.json` 授予，窗口控制调用均成功。
-- **正常启动 / 小窗切换回归**：不带参数启动 → `innerWidth×innerHeight = 1120×740`、标题栏「APK 安装器 · Android 安装工具」+ 三个窗口按钮、侧边栏 `display:flex`、页面标题「安装应用」、8 个缩放热区；带 APK 参数启动为 `480×381` 小窗；小窗点「展开完整窗口」→ `1120×740`；完整安装页「小窗」→ 回小窗并重新贴合高度；带 APK 参数时日志 `window mode -> full/compact` 正常记录。
-- **假 adb 推送安装（v0.4，F-Droid 12.2 MB，块间 12ms 延迟）**：小窗进度采样 `5% → 15% → 27% → 37% → 48% → 58% → 69% → 79% → 90% · 完成中 → 100% · 成功`，消息 `正在传输安装数据… 800 KB / 12.2 MB` …；小窗高度 430（安装中）→ 470（成功），无溢出；假设备暂存目录清空。慢速 25ms 延迟下在 13% 点取消 → `已取消 / 已取消安装`、按钮恢复「安装」、`abandon install session 1001: ok=true Success`、假暂存目录清空。
-- **单元测试**：`cargo test -p apk-installer-rs suggest::tests` → 8/8 通过。
-- **APK 解析回归**：F-Droid 2.0.3（12,774,751 bytes）解析：F-Droid / org.fdroid.fdroid / 2.0.3 (2000053) / minSdk 24 / targetSdk 37 / 4 个 ABI / 31 项权限 / 图标 8.3 KB data URL / `xposed: none` —— 与 `aapt dump badging` 一致。
-- **Xposed 检测（aapt 构造的三份测试 APK）**：
-  - `XposedDemo.apk`（`xposedmodule=true`、description、`xposedminversion=93`、`@array/xposed_scope` 三项、`assets/xposed_init` 两个类）→ `kind=xposed`，scope 完整解析为 `com.android.systemui, com.android.settings, com.example.targetapp`，init entries 两项；界面徽标「Xposed 模块」，详情显示作用域与入口类。
-  - `LegacyXposed.apk`（仅 `assets/xposed_init`）→ `kind=legacy`，入口类 `com.example.legacyhook.Init`；界面徽标「旧版 Xposed 模块」。
-  - `NormalDemo.apk` 与 F-Droid → `xposed: none`，详情显示「未检测到 Xposed / LSPosed 模块声明」。
-- **安装前版本比对（假 adb 返回不同已装版本，配合真实 APK F-Droid 2.0.3 / 2000053）**：
-  - 已装 2.0.1 (2000050) → 行「安装包高 3 个 versionCode / 可更新」，提示「发现新版本，可更新」，按钮「更新」。
-  - 已装 2.0.3 (2000053) → 「版本相同」，提示「版本相同，可重新安装」，按钮「重新安装」。
-  - 已装 2.1.0 (2000100) → 「安装包低 47 个 versionCode / 设备版本更高」，提示「设备上的版本更高，将降级安装」，按钮「降级安装」。
-  - 真实设备 M098FE（Android 17 / API 37）上对 F-Droid 显示「设备上未安装此应用 → 安装」；对 `com.example.xposeddemo` 同样显示未安装（仅查询，未安装任何测试包）。
-- **自动启动/自动退出（假 adb）**：v0.2/v0.3 验证完成的逻辑保持：成功后 1 秒 `am start org.fdroid.MainActivity`（ok=true），5 秒后自动退出（日志 `auto closing installer after launch`，进程已退出）。v0.4 的假 adb 推送流程下验证了安装成功、进度更新、成功状态与暂存清理；取消/降级参数见下方。
-- **降级参数（v0.4 实测）**：假 adb 叠加已装 2.1.0 (2000100) 时安装 F-Droid，界面显示「设备版本更高，将降级安装」与按钮「降级安装」；argv 追踪确认 `pm install-create -r -t -d -S 12774751`、`adb -s fake-5554 push <本地 F-Droid.apk> /data/local/tmp/apk-installer-rs-1001/base.apk`、`pm install-write -S 12774751 1001 base.apk /data/local/tmp/apk-installer-rs-1001/base.apk`、`pm install-commit 1001`，最终 `100% · 成功`。
-- **取消安装**：v0.4 假 adb 慢速推送中在 13% 取消 → UI「已取消安装」、`abandon install session 1001: ok=true Success`、暂存清理完成，按钮恢复可点。
-- **回退路径**：假 adb 令 `pm install-create` 返回 `Error: Unknown option: -S` → 日志显示 fallback → `Performing Streamed Install / [ 42%] / [100%] / Success` → 安装完成、可启动应用。
-- **真实设备上的完整安装（v0.4）**：在用户已连接的 M098FE 上完成端到端真机安装：
-  - F-Droid 2.0.3（`org.fdroid.fdroid`，12,774,751 bytes）：安装会话 83268356，日志 `install session 83268356 created: 1 file(s), 12774751 bytes, downgrade=false` → `install org.fdroid.fdroid to adb-87fbd165-UfRctd._adb-tls-connect._tcp: ok (安装成功)`；设备确认 `versionCode=2000053 versionName=2.0.3`、暂存目录已清理；测试后已卸载 F-Droid。
-  - 追风（`xdc.sohoad.zephyr.app`，用户截图中的 `Zephyr-v26.12.24-0941_release_17980.apk`，3,532,089 bytes，设备原已安装同版本）：安装会话 1577818733，日志 `... ok (安装成功)`；设备 `lastUpdateTime` 更新为 2026-12-24 11:25:22。
-  - 失败复现（修复前旧流程）：真机上 `pm install-write -` 打印 `Success: streamed 12774751 bytes` 后写管道报 `os error 232`；接受子进程成功后 commit 报 `INSTALL_PARSE_FAILED_NOT_APK`；独立测试 `adb shell cat > 文件` 只收到 1135/12,774,751 字节。改为 push+stat 轮询后上述两次真机安装均成功。
-- **文件关联**：
-  - 在应用设置页点击「关联到本应用」→ 状态显示「已注册为可选打开方式」，四个扩展名亮起；注册表 `HKCU\Software\Classes\APKInstallerRS\shell\open\command` 指向本应用 exe；`Applications\apk-installer-rs.exe\SupportedTypes` 四项齐全。
-  - 本机 Androws 模拟器持续占用 `.apk/.apks/.xapk` 的 HKCU 默认值为 `Androws.apk`（`.apkm` 为我们），`AssocQueryStringW` 对 `.apk` 返回空 → UI 如实显示「当前默认 未指定」，并给出右键「打开方式」指引，不篡改 UserChoice。
-  - NSIS 安装包静默安装到隔离目录 `D:\DSH\Temp\_nsis_test_install` → 安装钩子写入的注册表命令指向 `…\_nsis_test_install\apk-installer-rs.exe "%1"`，`FriendlyAppName=APK Installer RS`；卸载后 ProgID / Applications / RegisteredApplications / OpenWithProgids 值全部清除，目录删除。
-- **单实例打开 APK**：v0.2 release 运行中启动第二个进程并传入 XposedDemo.apk → 第二进程退出，仅保留原窗口，界面从设置页自动切回安装页并显示 Xposed 演示模块。
-- **真实无线设备**：v0.2 release 启动后自动探测到 M098FE（无线 · Android 17 · API 37），记录「主力手机」在线；测试后段手机端无线调试离线（`adb mdns services` 已无广播，`adb connect` 超时），应用按退避自动重试并在记录中显示「连接超时…」的失败原因——真实反映了设备离线状态，应用本身未崩溃。
-
 ### 开发用假 adb
 `scripts/dev/fake_adb.rs`（编译到 `scripts/dev/adb.exe`，仅开发测试，不随发行包发布）：
 - 模拟 `version / devices / mdns / getprop / dumpsys package / adb push（分块写入 %TEMP%\\fake_adb_stage 模拟设备端落盘）/ shell stat -c %s / mkdir -p / rm -rf / pm install-create|write|commit|abandon / am start / adb install`。

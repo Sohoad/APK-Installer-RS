@@ -151,10 +151,13 @@ fn main() {
             // layout is complete; this timer is only a safety net.
             let fallback_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                // Large split bundles (e.g. WeChat's ~380 MB `.apk.1s` with 6
+                // APKs) can take longer than 5s to extract + parse; keep the
+                // window hidden until ui_ready, with a 15s safety fallback.
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                 if let Some(win) = fallback_handle.get_webview_window("main") {
                     if !win.is_visible().unwrap_or(false) {
-                        logger::error("frontend did not call ui_ready within 5s; showing window anyway");
+                        logger::error("frontend did not call ui_ready within 15s; showing window anyway");
                         let _ = win.show();
                         let _ = win.set_focus();
                     }

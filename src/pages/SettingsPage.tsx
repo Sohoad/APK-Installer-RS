@@ -314,7 +314,7 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
         </div>
         <SettingRow
           title="用 APK 安装器打开 APK 文件"
-          desc="注册为 .apk / .apk.1（微信接收文件）/ .apks / .xapk / .apkm 的打开方式：在资源管理器双击或右键 → 打开方式即可选择“APK 安装器”。仅写入当前用户注册表，不需要管理员权限。"
+          desc="注册为 .apk / .apk.1 / .apk.1s（微信接收文件）/ .apks / .xapk / .apkm 的打开方式：在资源管理器双击或右键 → 打开方式即可选择“APK 安装器”。仅写入当前用户注册表，不需要管理员权限。"
           icon="file"
         >
           <span
@@ -336,7 +336,7 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
             <div className="assoc-ext-row">
               <span className="assoc-label">已注册扩展名</span>
               <div className="assoc-exts">
-                {[".apk", ".apk.1", ".apks", ".xapk", ".apkm"].map((ext) => (
+                {[".apk", ".apk.1", ".apk.1s", ".apks", ".xapk", ".apkm"].map((ext) => (
                   <span key={ext} className={`ext-chip ${assoc.extensions.includes(ext) ? "on" : ""}`}>
                     {ext}
                   </span>
@@ -468,7 +468,7 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
           </div>
           <div className="about-text">
             <div className="about-title">
-              APK 安装器 <span className="tag accent">v{meta?.version ?? "0.6.0"}</span>
+              APK 安装器 <span className="tag accent">v{meta?.version ?? "0.6.1"}</span>
             </div>
             <div className="about-desc">
               <a

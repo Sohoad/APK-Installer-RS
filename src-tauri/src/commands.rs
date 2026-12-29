@@ -530,8 +530,8 @@ pub async fn pick_apk_file() -> Result<Option<String>, String> {
         rfd::FileDialog::new()
             .set_title("选择 Android 安装包")
             .add_filter(
-                "Android 安装包 (*.apk, *.apk.1, *.apks, *.xapk, *.apkm)",
-                &["apk", "apk.1", "apks", "xapk", "apkm"],
+                "Android 安装包 (*.apk, *.apk.1, *.apk.1s, *.apks, *.xapk, *.apkm)",
+                &["apk", "apk.1", "apk.1s", "apks", "xapk", "apkm"],
             )
             .pick_file()
     })
@@ -559,7 +559,7 @@ async fn inspect_and_store(
     path: String,
 ) -> Result<ApkInfo, String> {
     if !apk_core::supported_extension(&path) {
-        return Err("仅支持 .apk、.apk.1（微信接收文件）、.apks、.xapk、.apkm 文件".into());
+        return Err("仅支持 .apk、.apk.1 / .apk.1s（微信接收文件）、.apks、.xapk、.apkm 文件".into());
     }
     if !std::path::Path::new(&path).is_file() {
         return Err(format!("文件不存在：{path}"));

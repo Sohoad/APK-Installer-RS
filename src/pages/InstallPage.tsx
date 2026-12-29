@@ -961,8 +961,8 @@ export function InstallPage({
           </div>
           <h2>选择或拖入安装包</h2>
           <p className="drop-desc">
-            支持 <code>.apk</code> <code>.apk.1</code>（微信接收文件） <code>.apks</code> <code>.xapk</code>{" "}
-            <code>.apkm</code> ·
+            支持 <code>.apk</code> <code>.apk.1</code> <code>.apk.1s</code>（微信接收文件） <code>.apks</code>{" "}
+            <code>.xapk</code> <code>.apkm</code> ·
             自动解析应用名、图标、权限、SDK 与分包信息
           </p>
           <div className="drop-actions">

@@ -18,9 +18,10 @@ use winreg::RegKey;
 
 pub const PROG_ID: &str = "APKInstallerRS";
 pub const APP_KEY_NAME: &str = "apk-installer-rs.exe";
-/// Includes `.apk.1` — WeChat saves received APK files with a `.1` suffix
-/// (`.apk.2`, `.apk.3`, ... for further copies, accepted by the parser too).
-pub const EXTENSIONS: [&str; 5] = [".apk", ".apk.1", ".apks", ".xapk", ".apkm"];
+/// Includes `.apk.1` / `.apk.1s` — WeChat saves received APK files with a `.1`
+/// suffix (`.apk.2`, `.apk.3`, ... for further copies, and `.apk.1s` in some
+/// WeChat versions; all accepted by the parser too).
+pub const EXTENSIONS: [&str; 6] = [".apk", ".apk.1", ".apk.1s", ".apks", ".xapk", ".apkm"];
 
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -170,7 +171,7 @@ pub fn register() -> Result<FileAssocStatus, String> {
     let cap_path = format!("Software\\Classes\\{PROG_ID}\\Capabilities");
     let (cap, _) = hkcu.create_subkey(&cap_path).map_err(|e| format!("写入注册表失败：{e}"))?;
     cap.set_value("ApplicationName", &"APK 安装器").map_err(|e| format!("写入注册表失败：{e}"))?;
-    cap.set_value("ApplicationDescription", &"使用 APK 安装器打开并安装 Android 安装包（APK / 微信 .apk.1 / APKS / XAPK / APKM）")
+    cap.set_value("ApplicationDescription", &"使用 APK 安装器打开并安装 Android 安装包（APK / 微信 .apk.1 / .apk.1s / APKS / XAPK / APKM）")
         .map_err(|e| format!("写入注册表失败：{e}"))?;
     cap.set_value("ApplicationIcon", &icon).map_err(|e| format!("写入注册表失败：{e}"))?;
     drop(cap);

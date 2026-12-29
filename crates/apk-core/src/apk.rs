@@ -673,13 +673,20 @@ pub fn inspect(path: &str) -> Result<ApkInfo, String> {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if ext == "apk" || is_wechat_apk_backup(p) {
+    if ext == "apk" {
         return inspect_single(p);
     }
 
-    // Split-package container (.apks / .xapk / .apkm) or any zip of APKs.
+    // Split-package container (.apks / .xapk / .apkm), a WeChat `.apk.1` /
+    // `.apk.1s` file (which may be a plain APK OR a zip of base.apk + splits),
+    // or any zip of APKs.
     let outer = File::open(p).map_err(|e| format!("无法打开安装包: {e}"))?;
     let mut zip = ZipArchive::new(outer).map_err(|e| format!("不是有效的 APK/分包压缩包: {e}"))?;
+    // A plain APK renamed with an extra suffix (e.g. WeChat `.apk.1` / `.apk.1s`)
+    // has AndroidManifest.xml at the zip root: inspect it as a single APK.
+    if zip.file_names().any(|n| n == "AndroidManifest.xml") {
+        return inspect_single(p);
+    }
     let root_apks: Vec<String> = zip
         .file_names()
         .filter(|n| !n.contains('/') && n.to_ascii_lowercase().ends_with(".apk"))
@@ -787,11 +794,15 @@ pub fn cleanup_temp() {
 }
 
 /// WeChat saves received APKs as `<name>.apk.1` (and `.apk.2`, `.apk.3`, ... for
-/// further copies). `Path::extension()` only sees the trailing digits, so check
-/// the stem as well. Returns true for `<anything>.apk.<digits>` (case-insensitive).
+/// further copies), and some WeChat versions / files use `<name>.apk.1s`
+/// (digits followed by a trailing `s`). `Path::extension()` only sees the
+/// trailing part, so check the stem as well. Returns true for
+/// `<anything>.apk.<digits>` or `<anything>.apk.<digits>s` (case-insensitive).
 fn is_wechat_apk_backup(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_digit()) {
+    let lower = ext.to_ascii_lowercase();
+    let core = lower.strip_suffix('s').unwrap_or(&lower);
+    if core.is_empty() || !core.chars().all(|c| c.is_ascii_digit()) {
         return false;
     }
     path.file_stem()
@@ -821,6 +832,9 @@ mod tests {
             "app.APK.1",
             "app.apk.2",
             "app.apk.12",
+            "WeChat_8.0.80(3204).apk.1s",
+            "app.APK.1S",
+            "app.apk.2s",
             r"C:\Users\me\Documents\WeChat Files\wxid_x\FileStorage\File\2026-12\app.apk.1",
             "dir.apk.1/app.apk.1",
         ] {
@@ -837,6 +851,9 @@ mod tests {
             "app.apk.bak",
             "app.apk.",
             "app.apk.x",
+            "app.apk.s",
+            "app.apk.1ss",
+            "app.apk.1s.bak",
             "app.apk1",
             "app.1",
             "app.txt",

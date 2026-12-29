@@ -48,8 +48,8 @@ function fallbackSnapshot(error: unknown): Snapshot {
 
 function looksLikeApk(path: string): boolean {
   const p = path.trim();
-  // `.apk.1` / `.apk.2` ... are APKs received through WeChat.
-  return /\.(apk|apks|xapk|apkm)$/i.test(p) || /\.apk\.\d+$/i.test(p);
+  // `.apk.1`, `.apk.2` ... and `.apk.1s` are APKs received through WeChat.
+  return /\.(apk|apks|xapk|apkm)$/i.test(p) || /\.apk\.\d+s?$/i.test(p);
 }
 
 type ResizeDir = "North" | "South" | "East" | "West" | "NorthEast" | "NorthWest" | "SouthEast" | "SouthWest";
@@ -312,7 +312,7 @@ export default function App() {
           const path = p.paths?.[0];
           if (!path) return;
           if (!looksLikeApk(path)) {
-            notify("请拖入 .apk / .apk.1（微信）/ .apks / .xapk / .apkm 安装包", "info");
+            notify("请拖入 .apk / .apk.1 / .apk.1s（微信）/ .apks / .xapk / .apkm 安装包", "info");
             return;
           }
           setPage("install");
@@ -458,7 +458,7 @@ export default function App() {
               <Icon name="package" size={44} strokeWidth={1.5} />
             </div>
             <div className="drag-title">松开鼠标以解析安装包</div>
-            <div className="drag-sub">支持 .apk / .apk.1（微信）/ .apks / .xapk / .apkm</div>
+            <div className="drag-sub">支持 .apk / .apk.1 / .apk.1s（微信）/ .apks / .xapk / .apkm</div>
           </div>
         </div>
       ) : null}

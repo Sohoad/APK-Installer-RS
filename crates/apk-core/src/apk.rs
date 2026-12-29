@@ -673,7 +673,7 @@ pub fn inspect(path: &str) -> Result<ApkInfo, String> {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if ext == "apk" {
+    if ext == "apk" || is_wechat_apk_backup(p) {
         return inspect_single(p);
     }
 
@@ -786,13 +786,64 @@ pub fn cleanup_temp() {
     }
 }
 
+/// WeChat saves received APKs as `<name>.apk.1` (and `.apk.2`, `.apk.3`, ... for
+/// further copies). `Path::extension()` only sees the trailing digits, so check
+/// the stem as well. Returns true for `<anything>.apk.<digits>` (case-insensitive).
+fn is_wechat_apk_backup(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase().ends_with(".apk"))
+        .unwrap_or(false)
+}
+
 pub fn supported_extension(path: &str) -> bool {
-    matches!(
-        Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .as_deref(),
-        Some("apk") | Some("apks") | Some("xapk") | Some("apkm")
-    )
+    let p = Path::new(path);
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "apk" | "apks" | "xapk" | "apkm") || is_wechat_apk_backup(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported_extension;
+
+    #[test]
+    fn wechat_apk_backup_names_are_supported() {
+        for name in [
+            "app.apk.1",
+            "app.APK.1",
+            "app.apk.2",
+            "app.apk.12",
+            r"C:\Users\me\Documents\WeChat Files\wxid_x\FileStorage\File\2026-12\app.apk.1",
+            "dir.apk.1/app.apk.1",
+        ] {
+            assert!(supported_extension(name), "{name} should be supported");
+        }
+    }
+
+    #[test]
+    fn regular_packages_and_non_packages() {
+        for name in ["app.apk", "app.apks", "app.xapk", "app.apkm", "APP.APK"] {
+            assert!(supported_extension(name), "{name} should be supported");
+        }
+        for name in [
+            "app.apk.bak",
+            "app.apk.",
+            "app.apk.x",
+            "app.apk1",
+            "app.1",
+            "app.txt",
+            "apk.1",
+            "app.apk.1.bak",
+        ] {
+            assert!(!supported_extension(name), "{name} should NOT be supported");
+        }
+    }
 }

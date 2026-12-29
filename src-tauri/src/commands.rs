@@ -489,7 +489,10 @@ pub async fn pick_apk_file() -> Result<Option<String>, String> {
     let picked = tauri::async_runtime::spawn_blocking(|| {
         rfd::FileDialog::new()
             .set_title("选择 Android 安装包")
-            .add_filter("Android 安装包 (*.apk, *.apks, *.xapk, *.apkm)", &["apk", "apks", "xapk", "apkm"])
+            .add_filter(
+                "Android 安装包 (*.apk, *.apk.1, *.apks, *.xapk, *.apkm)",
+                &["apk", "apk.1", "apks", "xapk", "apkm"],
+            )
             .pick_file()
     })
     .await
@@ -516,7 +519,7 @@ async fn inspect_and_store(
     path: String,
 ) -> Result<ApkInfo, String> {
     if !apk_core::supported_extension(&path) {
-        return Err("仅支持 .apk、.apks、.xapk、.apkm 文件".into());
+        return Err("仅支持 .apk、.apk.1（微信接收文件）、.apks、.xapk、.apkm 文件".into());
     }
     if !std::path::Path::new(&path).is_file() {
         return Err(format!("文件不存在：{path}"));

@@ -1,11 +1,11 @@
 # APK 安装器 · APK Installer RS
 
-> Windows 桌面 APK 安装器（v0.4.2）· Tauri v2 + React + 纯 Rust APK 解析与安装后端。
+> Windows 桌面 APK 安装器（v0.5.0）· Tauri v2 + React + 纯 Rust APK 解析与安装后端。
 > 项目主页：https://github.com/Sohoad/APK-Installer-RS
 
-把 `.apk` / `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。原生 Fluent / WinUI 风格界面，APK 解析、设备管理与安装流水线全部由 Rust 后端实现：
+把 `.apk`（含微信接收的 `.apk.1`）/ `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。原生 Fluent / WinUI 风格界面，APK 解析、设备管理与安装流水线全部由 Rust 后端实现：
 
-- **APK 可直接用本应用打开**：注册为 `.apk / .apks / .xapk / .apkm` 的打开方式（"打开方式"列表可选「APK 安装器」）；NSIS 安装包自动注册，便携版在设置里一键关联；应用已运行时再次打开 APK 会复用现有窗口直接加载。
+- **APK 可直接用本应用打开**：注册为 `.apk / .apk.1 / .apks / .xapk / .apkm` 的打开方式（"打开方式"列表可选「APK 安装器」）；NSIS 安装包自动注册，便携版在设置里一键关联；应用已运行时再次打开 APK 会复用现有窗口直接加载。**微信接收的 `.apk.1` 文件可直接拖入、选择或双击安装，无需手动改名**（`.apk.2`、`.apk.3` 等数字后缀同样支持）。
 - **双击 APK 打开默认是简约小窗（高度随内容自适应，无下方空白）**：通过文件关联 / 命令行 / 再次双击 APK 打开时，窗口隐藏启动、解析完成并排版好之后才显示为简约小窗（不会先闪一下大窗口）；小窗只显示应用摘要、设备版本比对、结论、安装按钮与进度，高度由内容决定（初始约 480×381，安装中约 480×430，成功后约 480×470）。右上角有「展开完整窗口」按钮一键切到完整应用界面；完整窗口安装页也有「小窗」按钮切回。切换窗口模式时安装任务、进度与日志状态保持不变。正常启动应用（不带 APK 参数）仍是完整窗口。
 - **自绘无边框标题栏（大窗、小窗一致）**：关闭系统标题栏（`decorations: false`），由应用自绘标题栏：应用图标/名称、最小化、最大化/还原（小窗时为展开完整窗口）、关闭；标题栏可拖动、双击最大化/展开。小窗内所有非交互区域（文字、卡片、空白处）均可按住拖动整个窗口；完整窗口四边与四角有透明拖拽热区可调整大小。
 - **安装界面简约**：只保留图标、应用名、包名、版本（versionName + versionCode）、大小与 minSdk；权限、特性、ABI、分包、Xposed 作用域等全部收进「详情」。
@@ -64,6 +64,7 @@
 ### 安装
 - 入口：选择文件、拖拽到窗口、命令行 / 文件关联 `apk-installer-rs.exe <file>`、URL 下载后解析。
 - 支持 `.apk` 单包与 `.apks` / `.xapk` / `.apkm` 分包容器（根目录 `*.apk` 解压到临时目录，按包名分组、挑出 base、挂载同 versionCode 的 split）。
+- 微信接收的 APK 常被保存为 `应用名.apk.1`：解析器按单 APK 处理（不误判为分包容器），文件对话框、拖拽、命令行 / 文件关联与安装上传全程支持 `.apk.1`（以及 `.apk.2` 等数字后缀），安装到设备时仍自动命名为 `base.apk`。
 - **简约信息卡**：应用图标、名称、包名（一键复制）、`v版本名（versionCode N） · 大小 · minSdk`；若是 Xposed/LSPosed 模块显示紫色徽标、简述、作用域应用数量；若是分包显示分包数量。提供「更换」与「详情」。
 - **详情弹窗**：全部字段（包名、版本、minSdk/targetSdk/compileSdk、启动组件、ABI、大小、路径）、Xposed 模块检测详情（类型、声明方式、描述、最低框架版本、`assets/xposed_init` 入口类、作用域包名）、分包列表、全部权限（中文名 + 原始权限名）、特性、解析提示。
 - **安装前版本比对**（针对当前选中设备）：
@@ -96,7 +97,7 @@
 ### 文件关联与"用这个应用打开"
 - **设置 → 文件关联（APK 打开方式）** 卡片：
   - 显示状态：尚未关联 / 已注册为可选打开方式 / 已关联且系统默认用本应用打开。
-  - 列出已注册扩展名 `.apk` `.apks` `.xapk` `.apkm` 与当前注册命令；显示 Windows 对 `.apk` 的实际默认处理程序。
+  - 列出已注册扩展名 `.apk` `.apk.1` `.apks` `.xapk` `.apkm` 与当前注册命令；显示 Windows 对 `.apk` 的实际默认处理程序。
   - 「关联到本应用」/「重新注册文件关联」/「解除关联」。
 - 写入内容（全部在 `HKEY_CURRENT_USER`，无需管理员权限）：
   - `Software\Classes\APKInstallerRS`：ProgID、默认图标、`shell\open\command = "<exe>" "%1"`；
@@ -129,7 +130,7 @@
 | 能力 | 当前状态 |
 |---|---|
 | WSA 管理、仅 WSA 模式、WSA 启动引导 | 不包含（专注 ADB 安装，设计取舍） |
-| 文件关联 / 用本应用打开 APK | ✅ 已实现（.apk/.apks/.xapk/.apkm 打开方式、安装包自动注册、设置内一键注册/解除、单实例转发） |
+| 文件关联 / 用本应用打开 APK | ✅ 已实现（.apk/.apk.1/.apks/.xapk/.apkm 打开方式、安装包自动注册、设置内一键注册/解除、单实例转发） |
 | `apkinstaller:` 协议、Windows 共享目标、协议回传结果 | ⚠️ 未实现（文件打开入口已就绪） |
 | 拖拽 / URL 下载 / 命令行打开 | ✅ 已有 |
 | 应用与进程管理工具页、在线检查更新、远端公告、多语言 | ⚠️ 后续版本；当前仅简体中文界面 |
@@ -140,10 +141,10 @@
 
 ## 🚀 快速开始
 
-### 使用发行包（v0.4.2）
+### 使用发行包（v0.5.0）
 1. 在 [Releases](https://github.com/Sohoad/APK-Installer-RS/releases/latest) 下载：
-   - **便携版** `APK-Installer-RS-v0.4.2-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
-   - **NSIS 安装包** `APK.Installer.RS_0.4.2_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
+   - **便携版** `APK-Installer-RS-v0.5.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
+   - **NSIS 安装包** `APK.Installer.RS_0.5.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
    - 校验值见 `SHA256SUMS.txt`（GitHub 会把上传文件名中的空格换成点）。
 2. 需要 **WebView2 Runtime**（Windows 11 自带；Windows 10 一般已随 Edge 安装）。
 3. 需要 **Android platform-tools（adb）**：应用自动探测；找不到时在「设置 → ADB 工具」下载或手动选择 `adb.exe`。
@@ -171,7 +172,7 @@ cargo build --release --features custom-protocol
 
 # 安装包（含文件关联 hooks，需 NSIS，由 Tauri CLI 自动准备）：
 npx tauri build --bundles nsis
-# 产物：target\release\bundle\nsis\APK Installer RS_0.4.2_x64-setup.exe
+# 产物：target\release\bundle\nsis\APK Installer RS_0.5.0_x64-setup.exe
 ```
 
 开发模式：`npm run dev`（终端 A，Vite :1420）+ `npm run tauri dev`（终端 B）。若 1420 端口被系统保留（`EACCES`），同步修改 `vite.config.ts` 的 `server.port` 与 `src-tauri/tauri.conf.json` 的 `build.devUrl`。
@@ -273,7 +274,7 @@ rustc scripts\dev\fake_adb.rs -o scripts\dev\adb.exe
 - **窗口外观**：系统标题栏已关闭，由应用自绘；因此不提供 Windows 11 系统标题栏的 Snap Layouts 悬停菜单，最大化/还原请用自绘按钮或双击标题栏。小窗宽度固定 480、高度自动贴合内容（320–900 夹取），不能手动拖边缩放；完整窗口（1120×740，最小 920×620）可通过四边/四角透明热区或最大化按钮调整大小。
 - 取消安装为结束 adb 子进程并尽力 `pm install-abandon`；若取消发生在 commit 阶段，系统可能已开始提交，最终以设备安装结果为准。
 - **Xposed 检测**基于标准 `xposedmodule` / `xposedscope` / `assets/xposed_init` 元数据；不支持解析被刻意混淆/运行时动态注册的模块；不检测 Magisk/Zygisk/KernelSU 模块（它们是 zip 包而非 APK）。
-- **文件关联**：只写 `HKCU`；Windows 10/11 `UserChoice` 受系统保护，其他应用（如 Androws）可能占用或持续重置默认值——此时本应用注册为「打开方式」可选应用，首次默认需用户在右键「打开方式」或系统默认应用中确认一次。`.apk` 以外的扩展名（.apks/.xapk/.apkm）用户直接双击通常由压缩软件打开，右键「打开方式」可强制用本应用。
+- **文件关联**：只写 `HKCU`；Windows 10/11 `UserChoice` 受系统保护，其他应用（如 Androws）可能占用或持续重置默认值——此时本应用注册为「打开方式」可选应用，首次默认需用户在右键「打开方式」或系统默认应用中确认一次。`.apks/.xapk/.apkm` 用户直接双击通常由压缩软件打开，右键「打开方式」可强制用本应用；微信 `.apk.1` 首次可能由微信或系统询问打开方式，选择「APK 安装器」即可。
 - 降级安装需要设备允许（`adb -d`）；部分系统应用/签名不一致/版本回滚保护仍会失败并显示原因。
 - `close_after_launch` 默认开：安装并成功启动后 5 秒退出；可在设置关闭。
 - 后续：`apkinstaller:` 协议 / Windows 共享目标 / 结果回传、应用与进程管理页、多语言、检查更新、签名信息展示、内置 ADB 协议。

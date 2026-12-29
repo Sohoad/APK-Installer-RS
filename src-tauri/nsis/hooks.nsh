@@ -13,6 +13,7 @@
   WriteRegStr HKCU "Software\Classes\APKInstallerRS\Capabilities" "ApplicationDescription" "Open APK packages and install them to Android devices over ADB"
   WriteRegStr HKCU "Software\Classes\APKInstallerRS\Capabilities" "ApplicationIcon" '"$INSTDIR\apk-installer-rs.exe",0'
   WriteRegStr HKCU "Software\Classes\APKInstallerRS\Capabilities\FileAssociations" ".apk" "APKInstallerRS"
+  WriteRegStr HKCU "Software\Classes\APKInstallerRS\Capabilities\FileAssociations" ".apk.1" "APKInstallerRS"
   WriteRegStr HKCU "Software\Classes\APKInstallerRS\Capabilities\FileAssociations" ".apks" "APKInstallerRS"
   WriteRegStr HKCU "Software\Classes\APKInstallerRS\Capabilities\FileAssociations" ".xapk" "APKInstallerRS"
   WriteRegStr HKCU "Software\Classes\APKInstallerRS\Capabilities\FileAssociations" ".apkm" "APKInstallerRS"
@@ -22,15 +23,18 @@
   WriteRegStr HKCU "Software\Classes\Applications\apk-installer-rs.exe\DefaultIcon" "" '"$INSTDIR\apk-installer-rs.exe",0'
   WriteRegStr HKCU "Software\Classes\Applications\apk-installer-rs.exe\shell\open\command" "" '"$INSTDIR\apk-installer-rs.exe" "%1"'
   WriteRegStr HKCU "Software\Classes\Applications\apk-installer-rs.exe\SupportedTypes" ".apk" ""
+  WriteRegStr HKCU "Software\Classes\Applications\apk-installer-rs.exe\SupportedTypes" ".apk.1" ""
   WriteRegStr HKCU "Software\Classes\Applications\apk-installer-rs.exe\SupportedTypes" ".apks" ""
   WriteRegStr HKCU "Software\Classes\Applications\apk-installer-rs.exe\SupportedTypes" ".xapk" ""
   WriteRegStr HKCU "Software\Classes\Applications\apk-installer-rs.exe\SupportedTypes" ".apkm" ""
   ; Per-user extension registration (Windows UserChoice still takes precedence if set)
   WriteRegStr HKCU "Software\Classes\.apk\OpenWithProgids" "APKInstallerRS" ""
+  WriteRegStr HKCU "Software\Classes\.apk.1\OpenWithProgids" "APKInstallerRS" ""
   WriteRegStr HKCU "Software\Classes\.apks\OpenWithProgids" "APKInstallerRS" ""
   WriteRegStr HKCU "Software\Classes\.xapk\OpenWithProgids" "APKInstallerRS" ""
   WriteRegStr HKCU "Software\Classes\.apkm\OpenWithProgids" "APKInstallerRS" ""
   WriteRegStr HKCU "Software\Classes\.apk" "" "APKInstallerRS"
+  WriteRegStr HKCU "Software\Classes\.apk.1" "" "APKInstallerRS"
   WriteRegStr HKCU "Software\Classes\.apks" "" "APKInstallerRS"
   WriteRegStr HKCU "Software\Classes\.xapk" "" "APKInstallerRS"
   WriteRegStr HKCU "Software\Classes\.apkm" "" "APKInstallerRS"
@@ -42,12 +46,16 @@
   DeleteRegKey HKCU "Software\Classes\APKInstallerRS"
   DeleteRegKey HKCU "Software\Classes\Applications\apk-installer-rs.exe"
   DeleteRegValue HKCU "Software\Classes\.apk\OpenWithProgids" "APKInstallerRS"
+  DeleteRegValue HKCU "Software\Classes\.apk.1\OpenWithProgids" "APKInstallerRS"
   DeleteRegValue HKCU "Software\Classes\.apks\OpenWithProgids" "APKInstallerRS"
   DeleteRegValue HKCU "Software\Classes\.xapk\OpenWithProgids" "APKInstallerRS"
   DeleteRegValue HKCU "Software\Classes\.apkm\OpenWithProgids" "APKInstallerRS"
   ReadRegStr $0 HKCU "Software\Classes\.apk" ""
   StrCmp $0 "APKInstallerRS" 0 +2
     DeleteRegValue HKCU "Software\Classes\.apk" ""
+  ReadRegStr $0 HKCU "Software\Classes\.apk.1" ""
+  StrCmp $0 "APKInstallerRS" 0 +2
+    DeleteRegValue HKCU "Software\Classes\.apk.1" ""
   ReadRegStr $0 HKCU "Software\Classes\.apks" ""
   StrCmp $0 "APKInstallerRS" 0 +2
     DeleteRegValue HKCU "Software\Classes\.apks" ""

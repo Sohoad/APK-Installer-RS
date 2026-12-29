@@ -3,6 +3,7 @@ import { api, errText } from "../api";
 import { useEndpoint } from "../lib/useEndpoint";
 import type { Notify, Snapshot } from "../types";
 import { EndpointFields } from "./EndpointFields";
+import { ConnectionGuideContent } from "./ConnectionGuide";
 import { Icon } from "./Icons";
 import { Modal } from "./Modal";
 
@@ -288,6 +289,12 @@ export function AddDeviceModal({
             连接成功（或失败）都会保存这条记录：之后可在设备页直接编辑 IP / 端口、手动重试，或让应用自动重连。
             {error ? " 修正上方信息后可直接重试。" : ""}
           </div>
+          <details className="guide-details">
+            <summary>
+              <Icon name="info" size={15} /> 不知道如何开启无线调试？查看连接步骤
+            </summary>
+            <ConnectionGuideContent embedded initialMode="wireless" />
+          </details>
         </div>
       ) : pairSuccess ? (
         <div className="form-body">
@@ -347,6 +354,12 @@ export function AddDeviceModal({
             <Icon name="info" size={14} />
             配对成功后如果手机已广播连接服务，应用会自动连接并保存；否则请到“直接连接”填写手机主页面显示的 IP 和端口。
           </div>
+          <details className="guide-details">
+            <summary>
+              <Icon name="info" size={15} /> 第一次配对？查看开启无线调试的完整步骤
+            </summary>
+            <ConnectionGuideContent embedded initialMode="wireless" />
+          </details>
         </div>
       )}
     </Modal>

@@ -1,19 +1,13 @@
 import { useMemo, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { api, errText } from "../api";
+import { AdbRepairBanner } from "../components/AdbRepairBanner";
 import { AddDeviceModal, type AddDeviceInitial } from "../components/AddDeviceModal";
+import { ConnectionGuideModal } from "../components/ConnectionGuide";
 import { Icon } from "../components/Icons";
 import { Modal } from "../components/Modal";
 import { RecordCard } from "../components/RecordCard";
-import type {
-  AppConfig,
-  DownloadProgress,
-  MdnsService,
-  Notify,
-  RecordView,
-  Snapshot,
-} from "../types";
-import { dedupeDevices, formatBytes, formatSpeed, isOnlineState, stateLabel } from "../lib/format";
+import type { AppConfig, MdnsService, Notify, RecordView, Snapshot } from "../types";
+import { dedupeDevices, isOnlineState, stateLabel } from "../lib/format";
 
 interface Props {
   snapshot: Snapshot | null;
@@ -30,9 +24,8 @@ export function DevicesPage({ snapshot, config, notify, refreshSnapshot, refresh
   const [addOpen, setAddOpen] = useState(false);
   const [addInitial, setAddInitial] = useState<AddDeviceInitial>(DIRECT_INITIAL);
   const [addKey, setAddKey] = useState(0);
+  const [guideOpen, setGuideOpen] = useState(false);
 
-  const [adbDownloading, setAdbDownloading] = useState(false);
-  const [adbProg, setAdbProg] = useState<DownloadProgress | null>(null);
   const [pickingAdb, setPickingAdb] = useState(false);
   const [restartingAdb, setRestartingAdb] = useState(false);
 
@@ -150,26 +143,6 @@ export function DevicesPage({ snapshot, config, notify, refreshSnapshot, refresh
     }
   }
 
-  async function downloadAdb() {
-    if (adbDownloading) return;
-    setAdbDownloading(true);
-    setAdbProg({ received: 0, total: null, speedBps: 0, percent: null });
-    const un = await listen<DownloadProgress>("adb-download", (e) => setAdbProg(e.payload));
-    try {
-      const res = await api.downloadPlatformTools();
-      if (res.ok) notify(res.message, "success");
-      else notify(res.message, "error");
-      await refreshConfig();
-      await refreshSnapshot();
-    } catch (e) {
-      notify(errText(e), "error");
-    } finally {
-      un();
-      setAdbDownloading(false);
-      setAdbProg(null);
-    }
-  }
-
   async function confirmDelete() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -196,6 +169,10 @@ export function DevicesPage({ snapshot, config, notify, refreshSnapshot, refresh
           <p>自动探测已连接的 ADB 设备，并记住你连接过的无线调试设备</p>
         </div>
         <div className="head-actions">
+          <button className="btn" onClick={() => setGuideOpen(true)}>
+            <Icon name="info" size={16} />
+            连接引导
+          </button>
           <button className="btn" onClick={refresh} disabled={refreshing}>
             <Icon name="refresh" size={16} className={refreshing ? "spin" : ""} />
             刷新
@@ -214,51 +191,16 @@ export function DevicesPage({ snapshot, config, notify, refreshSnapshot, refresh
           <div className="adb-banner-text">正在读取 ADB 状态…</div>
         </div>
       ) : !adb?.available ? (
-        <div className="card adb-banner missing">
-          <div className="adb-banner-icon">
-            <Icon name="plug" size={22} />
-          </div>
-          <div className="adb-banner-text">
-            <div className="adb-banner-title">未找到可用的 adb.exe</div>
-            <div className="adb-banner-desc">
-              {adb?.error ??
-                "请安装 Android platform-tools，或在“设置”中手动选择 adb.exe 路径。"}
-            </div>
-            {adbDownloading && adbProg ? (
-              <div className="dl-progress inline">
-                <div className="progress slim">
-                  <div
-                    className="progress-fill accent"
-                    style={{ width: `${adbProg.percent ?? 0}%` }}
-                  />
-                </div>
-                <div className="dl-meta">
-                  <span>
-                    {formatBytes(adbProg.received)}
-                    {adbProg.total ? ` / ${formatBytes(adbProg.total)}` : ""}
-                  </span>
-                  <span>{formatSpeed(adbProg.speedBps)}</span>
-                </div>
-              </div>
-            ) : null}
-          </div>
-          <div className="adb-banner-actions">
-            <button className="btn sm primary" onClick={downloadAdb} disabled={adbDownloading}>
-              {adbDownloading ? (
-                <>
-                  <span className="spin sm" /> 下载中…
-                </>
-              ) : (
-                <>
-                  <Icon name="download" size={15} /> 下载 platform-tools
-                </>
-              )}
-            </button>
-            <button className="btn sm" onClick={pickAdb} disabled={pickingAdb}>
-              <Icon name="folder" size={15} /> 选择 adb.exe
-            </button>
-          </div>
-        </div>
+        <AdbRepairBanner
+          adb={adb}
+          notify={notify}
+          onRepaired={async () => {
+            await refreshConfig();
+            await refreshSnapshot();
+          }}
+          onPickAdb={pickAdb}
+          picking={pickingAdb}
+        />
       ) : (
         <div className="adb-strip">
           <span className="status-dot ok" />
@@ -284,6 +226,16 @@ export function DevicesPage({ snapshot, config, notify, refreshSnapshot, refresh
           </div>
         </div>
       ) : null}
+      {adb && adb.available && !adb.serverOk ? (
+        <AdbRepairBanner
+          adb={adb}
+          notify={notify}
+          onRepaired={async () => {
+            await refreshConfig();
+            await refreshSnapshot();
+          }}
+        />
+      ) : null}
 
       {/* Connected devices */}
       <section className="section">
@@ -302,7 +254,15 @@ export function DevicesPage({ snapshot, config, notify, refreshSnapshot, refresh
               <strong>没有检测到 ADB 设备</strong>
               <div>
                 USB 连接：在手机上开启“开发者选项 → USB 调试”，并在弹窗中允许此电脑。
-                无线连接：点击右上角“添加设备”，填写手机“无线调试”页面上的 IP 和端口。
+                无线连接：开启“开发者选项 → 无线调试”，用配对码配对后再填写无线调试主页面上的 IP 和端口。
+              </div>
+              <div className="empty-actions">
+                <button className="btn sm primary-soft" onClick={() => setGuideOpen(true)}>
+                  <Icon name="info" size={14} /> 查看连接引导
+                </button>
+                <button className="btn sm" onClick={openAddDirect}>
+                  <Icon name="plus" size={14} /> 添加设备
+                </button>
               </div>
             </div>
           </div>
@@ -504,6 +464,21 @@ export function DevicesPage({ snapshot, config, notify, refreshSnapshot, refresh
         notify={notify}
         onClose={() => setAddOpen(false)}
         refreshSnapshot={refreshSnapshot}
+      />
+
+      <ConnectionGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        onAddPair={() => {
+          setAddInitial({ mode: "pair" });
+          setAddKey((k) => k + 1);
+          setAddOpen(true);
+        }}
+        onAddDirect={() => {
+          setAddInitial({ mode: "direct" });
+          setAddKey((k) => k + 1);
+          setAddOpen(true);
+        }}
       />
 
       <Modal

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errText } from "../api";
+import { AdbRepairBanner } from "../components/AdbRepairBanner";
+import { ConnectionGuideModal } from "../components/ConnectionGuide";
 import { Icon } from "../components/Icons";
 import { Modal } from "../components/Modal";
 import type {
@@ -91,6 +93,7 @@ export function InstallPage({
   const [lastResult, setLastResult] = useState<InstallResult | null>(null);
 
   const [showDetails, setShowDetails] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const logBoxRef = useRef<HTMLDivElement>(null);
   const compactRef = useRef<HTMLDivElement>(null);
@@ -622,6 +625,16 @@ export function InstallPage({
           </div>
         ) : null}
 
+        <AdbRepairBanner
+          compact
+          adb={snapshot?.adb}
+          notify={notify}
+          onRepaired={async () => {
+            await refreshSnapshot();
+            await refreshConfig();
+          }}
+        />
+
         {loadingApk || (!apk && !apkError) ? (
           <div className="compact-state">
             <div className="big-spinner" />
@@ -918,6 +931,15 @@ export function InstallPage({
         </div>
       ) : null}
 
+      <AdbRepairBanner
+        adb={snapshot?.adb}
+        notify={notify}
+        onRepaired={async () => {
+          await refreshSnapshot();
+          await refreshConfig();
+        }}
+      />
+
       {loadingApk ? (
         <div className="card loading-card">
           <div className="big-spinner" />
@@ -1179,6 +1201,22 @@ export function InstallPage({
                   <strong>{verdict.title}</strong>
                   <span>{verdict.desc}</span>
                 </div>
+              </div>
+            ) : null}
+
+            {!selectedDevice ? (
+              <div className="connect-cta">
+                <div className="connect-cta-text">
+                  <Icon name="phone" size={16} />
+                  <span>
+                    {snapshot?.adb && !snapshot.adb.available
+                      ? "先完成上方 ADB 环境安装，再连接设备。"
+                      : "没有在线设备？USB 调试与无线调试（Android 11+）的分步操作可以跟着引导完成。"}
+                  </span>
+                </div>
+                <button className="btn sm" onClick={() => setGuideOpen(true)}>
+                  <Icon name="info" size={15} /> 连接引导
+                </button>
               </div>
             ) : null}
 
@@ -1455,6 +1493,12 @@ export function InstallPage({
           </div>
         ) : null}
       </Modal>
+
+      <ConnectionGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        onOpenDevices={() => onNavigate("devices")}
+      />
     </div>
   );
 }

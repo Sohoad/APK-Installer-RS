@@ -1,6 +1,6 @@
 # APK 安装器 · APK Installer RS
 
-> Windows 桌面 APK 安装器（v0.5.0）· Tauri v2 + React + 纯 Rust APK 解析与安装后端。
+> Windows 桌面 APK 安装器（v0.6.0）· Tauri v2 + React + 纯 Rust APK 解析与安装后端。
 > 项目主页：https://github.com/Sohoad/APK-Installer-RS
 
 把 `.apk`（含微信接收的 `.apk.1`）/ `.apks` / `.xapk` / `.apkm` 通过 ADB 安装到 Android 设备。原生 Fluent / WinUI 风格界面，APK 解析、设备管理与安装流水线全部由 Rust 后端实现：
@@ -12,6 +12,8 @@
 - **安装前与当前设备比对（同时看 versionCode 与 versionName）**：读取设备上该包的安装状态与版本，区分「未安装 / 可更新 / 版本相同 / 设备版本更高或更新（将降级）」；versionCode 不同时以 versionCode 为准，**versionCode 相同时按 versionName 自然比较**（数字段按大整数比较，如 `v26.12.24-1129` 比 `v26.12.23-1350` 新，即使两者 versionCode 都是 17980）——此时判定为可更新并显示「更新」按钮，而不是「版本相同 / 重新安装」。降级安装自动追加 `adb -d`。
 - **识别 Xposed / LSPosed 模块**：解析 `xposedmodule`、`xposeddescription`、`xposedminversion`、`xposedscope`（含 `@array` 资源作用域）与 `assets/xposed_init`；兼容旧版仅 `xposed_init` 的模块；界面显示模块徽标与摘要，详情里列出作用域包名与初始化入口类。
 - **安装显示实时进度（真机验证）**：采用设备暂存会话 `pm install-create` → `adb push` 到设备 `/data/local/tmp/apk-installer-rs-<session>/`（同时轮询设备端文件大小 `stat -c %s` 得到真实已传输字节）→ `pm install-write -S <size> <session> <name> <设备端路径>` → `pm install-commit`。进度条显示设备实际收到的百分比与大小（如 `41% · 正在传输安装数据… 5.9 MB / 12.2 MB`），提交阶段显示「完成中」，成功到 100%；真机（M098FE）实测安装 F-Droid 与重装追风均成功。设备不支持会话安装时自动回退到 `adb install` / `install-multiple`，并解析其 `[ xx%]` 行（没有百分比时显示不确定进度条）。支持中途取消（结束推送子进程、清理设备暂存并 `pm install-abandon`）。
+- **ADB 环境一键安装 / 修复**：本机没有 `adb.exe` 或 ADB 服务异常时，安装页、设备页与设置页会显示“缺少 ADB 环境 / ADB 服务未正常运行”提示和 **「安装 ADB 环境」/「修复 ADB 环境」** 按钮，并显示下载进度、速度与失败原因。点击后自动下载 Google 官方 platform-tools 压缩包，解压到新版独立目录并校验 `adb.exe` 存在，再切换配置、启动 ADB 服务；修复时会替换旧目录，旧 adb 正在运行/文件被占用时自动继续使用新解压目录，无需管理员权限，也不用手动改 PATH。安装页小窗同样会显示精简修复条并自适应高度。
+- **设备连接引导**：设备页新增「连接引导」，分「无线调试（Android 11+）」与「USB 调试」两栏，给出真实可操作的分步说明：连续点版本号 7 次开启开发者选项、开启无线调试、手机端生成配对码、电脑端配对、区分**配对端口与连接端口**、mDNS 一键连接；USB 数据线 / USB 调试 / 小米“USB 安装”、OPPO 系“禁止权限监控”等品牌开关、授权弹窗，以及配对失败、开关变灰、`offline`、未授权、Android 10 及以下用 `adb tcpip 5555` 等常见问题。设备页「添加设备」弹窗内也内嵌可展开的连接步骤；安装页没有在线设备时提供「连接引导」入口。
 - **自动探测已连接的设备**：每 1.8 秒刷新 ADB 设备列表；显示型号、厂商、Android 版本、API 与在线/离线/未授权状态；USB、无线（mDNS）、模拟器统一展示。
 - **记住手动连接过的无线调试设备**：IP、端口、备注名、自动重连开关持久化；每条记录实时显示 在线 / 连接中 / 离线 / 连接失败（含原因）/ 已暂停 / 未授权；IP 可内联编辑，输入 IP 时有自动推测候选。
 - **纯 Rust 解析 APK**：内置 AXML + `resources.arsc` 解析器（含 `@array` 复杂资源表项），不依赖 `aapt`。
@@ -111,11 +113,12 @@
 - 解除关联会移除我们的 ProgID、Applications、Capabilities、RegisteredApplications 值与 OpenWithProgids 值。
 
 ### 设备与无线调试
-- **ADB 管理**：探测顺序：设置保存路径 → `%ADB%` → `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` → 应用数据目录（本应用下载的 platform-tools）→ `PATH` → 旧版 SDK 路径。找不到时可一键从 Google 官方地址下载 platform-tools 并解压，或手动选择 `adb.exe`；可重启 ADB 服务。
+- **ADB 管理**：探测顺序：设置保存路径 → `%ADB%` → `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` → 应用数据目录（本应用下载的 platform-tools）→ `PATH` → 旧版/常见 SDK 路径。找不到或服务异常时，安装页/设备页/设置页都会提示并支持一键「安装 / 修复 ADB 环境」（Google 官方 platform-tools，进度条 + 速度 + 错误原因），也可手动选择 `adb.exe` 或重启 ADB 服务。
 - **已连接设备**：`adb devices -l` 实时列表；在线设备读取型号、厂商、Android 版本、API；「当前设备」可切换并持久化；同一手机的 mDNS serial 与 `ip:port` 双 transport 在界面归并为一条。
 - **已保存的无线设备**：状态实时同步；在线显示型号/Android 版本/上次连接时间；失败显示原因；支持内联编辑 IP、端口、备注名、自动重连（同样的 IP 推测与端口自动补全）；连接 / 断开 / 恢复自动重连 / 删除；删除或断开时清理该手机的全部 transport（`ip:port` 与 mDNS serial）。
 - **自动重连**：全局开关 + 每条记录开关；离线记录后台指数退避 6s → 12s → 24s → 45s；手动断开置暂停，点击「恢复自动重连」或重新打开自动重连开关恢复。
 - **mDNS 发现与配对**：`adb mdns services` 列表可一键「连接并保存」/「用于配对」；`adb pair` 配对成功后刷新 mDNS 尝试自动连接，否则引导填写连接端口；mDNS 无线设备可「记住设备」。
+- **连接引导**：设备页头部「连接引导」按钮与「添加设备」弹窗中的可展开步骤，覆盖无线调试与 USB 调试的开启方式、配对/连接端口区别、各品牌开关与常见问题排查。
 - **IP 推测**：历史记录 → mDNS 发现 → 已连接设备 → 本机 ARP 邻居 → 本机网段推测（网关 `.1` / 本机 IP）；选中候选自动填端口；输入与历史/mDNS 匹配的 IP 也自动补全端口；支持 ↑/↓/Enter/Esc、粘贴 `ip:port` 自动拆分；手动端口不被覆盖。
 
 ### 设置
@@ -123,7 +126,7 @@
 - 安装行为：完成后自动启动应用、自动启动后关闭安装器。
 - 设备：自动重连总开关、重启 ADB、跳转设备页。
 - 文件关联：状态、关联、解除关联（见上）。
-- ADB 工具：路径、自动探测、选择 `adb.exe`、下载 platform-tools（进度）、重启 ADB。
+- ADB 工具：路径、自动探测、选择 `adb.exe`、安装 / 修复 ADB 环境（下载 platform-tools，进度与失败原因）、重启 ADB。
 - 关于：版本、简介、配置文件/日志路径、打开目录、本项目 GitHub（https://github.com/Sohoad/APK-Installer-RS）、退出。
 
 ### 功能范围与暂未包含
@@ -141,14 +144,14 @@
 
 ## 🚀 快速开始
 
-### 使用发行包（v0.5.0）
+### 使用发行包（v0.6.0）
 1. 在 [Releases](https://github.com/Sohoad/APK-Installer-RS/releases/latest) 下载：
-   - **便携版** `APK-Installer-RS-v0.5.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
-   - **NSIS 安装包** `APK.Installer.RS_0.5.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
+   - **便携版** `APK-Installer-RS-v0.6.0-win-x64.zip` — 解压运行 `APK-Installer-RS.exe`；首次使用在「设置 → 文件关联」点「关联到本应用」。
+   - **NSIS 安装包** `APK.Installer.RS_0.6.0_x64-setup.exe` — 安装时自动注册文件关联；卸载时自动清理。
    - 校验值见 `SHA256SUMS.txt`（GitHub 会把上传文件名中的空格换成点）。
 2. 需要 **WebView2 Runtime**（Windows 11 自带；Windows 10 一般已随 Edge 安装）。
-3. 需要 **Android platform-tools（adb）**：应用自动探测；找不到时在「设置 → ADB 工具」下载或手动选择 `adb.exe`。
-4. 手机开启 USB 调试或无线调试即可使用。若 Windows 已有其他 APK 默认程序：右键 APK → 打开方式 → 选择「APK 安装器」→ 始终使用。
+3. 需要 **Android platform-tools（adb）**：应用自动探测；本机没有时安装页 / 设备页 / 设置页会提示“缺少 ADB 环境”，点「安装 ADB 环境」一键下载配置（也可手动选择 `adb.exe`）。
+4. 手机开启 USB 调试或无线调试即可使用；不确定如何开启时，点设备页「连接引导」按步骤操作。若 Windows 已有其他 APK 默认程序：右键 APK → 打开方式 → 选择「APK 安装器」→ 始终使用。
 
 > 数据位置：
 > - 配置：`%APPDATA%\ApkInstallerRs\config.json`
@@ -172,7 +175,7 @@ cargo build --release --features custom-protocol
 
 # 安装包（含文件关联 hooks，需 NSIS，由 Tauri CLI 自动准备）：
 npx tauri build --bundles nsis
-# 产物：target\release\bundle\nsis\APK Installer RS_0.5.0_x64-setup.exe
+# 产物：target\release\bundle\nsis\APK Installer RS_0.6.0_x64-setup.exe
 ```
 
 开发模式：`npm run dev`（终端 A，Vite :1420）+ `npm run tauri dev`（终端 B）。若 1420 端口被系统保留（`EACCES`），同步修改 `vite.config.ts` 的 `server.port` 与 `src-tauri/tauri.conf.json` 的 `build.devUrl`。

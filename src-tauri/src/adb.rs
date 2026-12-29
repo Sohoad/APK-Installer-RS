@@ -86,13 +86,20 @@ impl CmdOutput {
 /// location, platform-tools downloaded by this app, PATH, legacy SDK paths.
 pub fn find_adb(configured: Option<&str>) -> Option<PathBuf> {
     let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
-    let mut candidates: Vec<PathBuf> = Vec::new();
+    // An explicitly configured adb always wins (also after the in-app
+    // "install ADB environment" flow sets it).
     if let Some(p) = configured {
         let p = p.trim().trim_matches('"');
-        if !p.is_empty() {
-            candidates.push(PathBuf::from(p));
+        if !p.is_empty() && Path::new(p).is_file() {
+            return Some(PathBuf::from(p));
         }
     }
+    // Dev/test hook: simulate a machine with no system ADB to exercise the
+    // missing-environment banner and one-click installer.
+    if std::env::var_os("APK_INSTALLER_FORCE_NO_ADB").is_some() {
+        return None;
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(p) = std::env::var("ADB") {
         let p = p.trim().trim_matches('"');
         if !p.is_empty() {
@@ -117,6 +124,9 @@ pub fn find_adb(configured: Option<&str>) -> Option<PathBuf> {
     candidates.push(
         PathBuf::from(r"C:\Program Files (x86)\Android\android-sdk\platform-tools").join(exe),
     );
+    candidates.push(PathBuf::from(r"C:\Program Files\Android\android-sdk\platform-tools").join(exe));
+    candidates.push(PathBuf::from(r"C:\Android\platform-tools").join(exe));
+    candidates.push(PathBuf::from(r"C:\platform-tools").join(exe));
     candidates
         .into_iter()
         .find(|p| p.is_file())

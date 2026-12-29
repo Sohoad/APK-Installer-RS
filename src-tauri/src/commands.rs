@@ -270,9 +270,10 @@ pub async fn download_platform_tools(app: AppHandle, state: State<'_, SharedStat
     std::fs::create_dir_all(&local).map_err(|e| format!("创建目录失败：{e}"))?;
     let zip_path = local.join("platform-tools.zip");
     let part_path = local.join("platform-tools.zip.part");
+    let _ = std::fs::remove_file(&part_path);
 
     let client = reqwest::Client::builder()
-        .user_agent("APKInstallerRS/0.1")
+        .user_agent(format!("APKInstallerRS/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
@@ -317,6 +318,7 @@ pub async fn download_platform_tools(app: AppHandle, state: State<'_, SharedStat
     }
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
+    let _ = std::fs::remove_file(&zip_path);
     std::fs::rename(&part_path, &zip_path).map_err(|e| format!("保存压缩包失败：{e}"))?;
     let _ = app.emit(
         "adb-download",
@@ -328,17 +330,26 @@ pub async fn download_platform_tools(app: AppHandle, state: State<'_, SharedStat
         },
     );
 
-    // Extract into the app-local directory (zip contains platform-tools/…).
-    let target = local.clone();
+    // Extract into a fresh staging directory. This keeps repairs safe even if an
+    // older app-local adb.exe is still running/locked (we then keep using the
+    // fresh directory instead of failing halfway through an overwrite).
+    let extract_root = local.join(format!("platform-tools-install-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&extract_root);
+    std::fs::create_dir_all(&extract_root).map_err(|e| format!("创建解压目录失败：{e}"))?;
+    let target = extract_root.clone();
     let zip_for_task = zip_path.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let file = std::fs::File::open(&zip_for_task).map_err(|e| format!("打开压缩包失败：{e}"))?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解压失败：{e}"))?;
+        let mut extracted_adb = false;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i).map_err(|e| format!("解压失败：{e}"))?;
             let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
                 continue;
             };
+            if rel.file_name().and_then(|n| n.to_str()).map(|n| n.eq_ignore_ascii_case("adb.exe")).unwrap_or(false) {
+                extracted_adb = true;
+            }
             let out_path = target.join(&rel);
             if entry.is_dir() {
                 std::fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
@@ -350,15 +361,44 @@ pub async fn download_platform_tools(app: AppHandle, state: State<'_, SharedStat
                 std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
             }
         }
+        if !extracted_adb {
+            return Err("下载的压缩包中缺少 platform-tools/adb.exe".into());
+        }
         Ok(())
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?
+    .inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&extract_root);
+    })?;
     let _ = std::fs::remove_file(&zip_path);
 
-    let adb = crate::adb::app_local_adb();
-    if !adb.is_file() {
+    let fresh_dir = extract_root.join("platform-tools");
+    let fresh_adb = fresh_dir.join("adb.exe");
+    if !fresh_adb.is_file() {
+        let _ = std::fs::remove_dir_all(&extract_root);
         return Ok(ActionResult::err("压缩包已下载，但未找到 platform-tools/adb.exe"));
+    }
+    // Prefer the stable app-local `platform-tools` directory; if an old copy is
+    // locked, fall back to the fresh versioned directory.
+    let final_dir = local.join("platform-tools");
+    let _ = std::fs::remove_dir_all(&final_dir);
+    let installed_dir = if std::fs::rename(&fresh_dir, &final_dir).is_ok() {
+        let _ = std::fs::remove_dir_all(&extract_root);
+        final_dir
+    } else {
+        fresh_dir
+    };
+    let adb = installed_dir.join("adb.exe");
+    crate::logger::info(&format!("platform-tools installed at {}", adb.to_string_lossy()));
+    // Best-effort cleanup of other stale staging directories.
+    if let Ok(rd) = std::fs::read_dir(&local) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("platform-tools-install-") && entry.path() != installed_dir {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
     }
     {
         let mut inner = state.inner.lock().unwrap();

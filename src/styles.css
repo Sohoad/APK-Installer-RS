@@ -3665,3 +3665,245 @@ html[data-theme="dark"] .seg-btn.active {
 .compact-foot {
   margin-top: 2px;
 }
+
+/* ═══════════ v0.6: ADB environment install/repair + device connection guide ═══════════ */
+.adb-repair-banner {
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+.adb-repair-banner .adb-banner-text {
+  flex: 1;
+  min-width: 0;
+}
+.adb-repair-hint {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 6px;
+  line-height: 1.55;
+}
+.adb-repair-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--danger, #d33);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.adb-repair-error svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.adb-repair-banner.compact {
+  margin-bottom: 0;
+  padding: 9px 10px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.adb-repair-banner.compact .adb-banner-title {
+  font-size: 12.6px;
+}
+.adb-repair-banner.compact .adb-banner-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.adb-repair-banner.compact .adb-repair-hint {
+  display: none;
+}
+.adb-repair-banner.compact .adb-banner-actions {
+  flex-direction: row;
+}
+.adb-repair-banner.compact .adb-banner-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.adb-repair-banner.compact .btn.sm {
+  height: 30px;
+  font-size: 12px;
+}
+.adb-settings-warn {
+  margin-bottom: 12px;
+}
+
+/* device connection guide */
+.guide-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.guide-tabs {
+  margin-bottom: 0;
+}
+.guide-intro {
+  margin: 0;
+  line-height: 1.6;
+}
+.guide-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: guide-step;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-steps > li {
+  counter-increment: guide-step;
+  position: relative;
+  padding: 10px 12px 10px 44px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card-solid) 55%, transparent);
+}
+.guide-steps > li::before {
+  content: counter(guide-step);
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 700;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.guide-step-title {
+  font-size: 13px;
+  font-weight: 650;
+  margin-bottom: 3px;
+}
+.guide-step-text {
+  font-size: 12.3px;
+  line-height: 1.7;
+  color: var(--text-2);
+  word-break: break-word;
+}
+.guide-step-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.guide-step-text code,
+.guide-faq-item code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--muted-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.guide-tip {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--warn, #d98e04) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn, #d98e04) 35%, transparent);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+}
+.guide-tip svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--warn, #d98e04);
+}
+.guide-faq {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+.guide-faq-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.guide-faq-item {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-2);
+}
+.guide-faq-item strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.guide-content.embedded {
+  gap: 10px;
+}
+.guide-content.embedded .guide-steps > li {
+  padding: 8px 10px 8px 38px;
+}
+.guide-content.embedded .guide-steps > li::before {
+  left: 9px;
+  top: 8px;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+.guide-details {
+  margin-top: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--card-solid) 45%, transparent);
+}
+.guide-details > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-strong);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+.guide-details > summary::-webkit-details-marker {
+  display: none;
+}
+.guide-details[open] > summary {
+  margin-bottom: 10px;
+}
+.guide-details .guide-tabs {
+  display: none;
+}
+.connect-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0 2px;
+  padding: 9px 11px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card-solid) 40%, transparent);
+  flex-wrap: wrap;
+}
+.connect-cta-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12.3px;
+  line-height: 1.55;
+  color: var(--text-2);
+  flex: 1;
+  min-width: 180px;
+}
+.connect-cta-text svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.empty-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}

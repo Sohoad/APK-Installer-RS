@@ -53,6 +53,7 @@ function SettingRow({
 export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Props) {
   const [adbBusy, setAdbBusy] = useState<string | null>(null);
   const [adbProg, setAdbProg] = useState<DownloadProgress | null>(null);
+  const [adbErr, setAdbErr] = useState<string | null>(null);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [assoc, setAssoc] = useState<FileAssocStatus | null>(null);
   const [assocBusy, setAssocBusy] = useState<string | null>(null);
@@ -141,15 +142,21 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
   async function downloadAdb() {
     if (adbBusy) return;
     setAdbBusy("download");
+    setAdbErr(null);
     setAdbProg({ received: 0, total: null, speedBps: 0, percent: null });
     const un = await listen<DownloadProgress>("adb-download", (e) => setAdbProg(e.payload));
     try {
       const res = await api.downloadPlatformTools();
       if (res.ok) notify(res.message, "success");
-      else notify(res.message, "error");
+      else {
+        setAdbErr(res.message);
+        notify(res.message, "error");
+      }
       await refreshAll();
     } catch (e) {
-      notify(errText(e), "error");
+      const msg = errText(e);
+      setAdbErr(msg);
+      notify(msg, "error");
     } finally {
       un();
       setAdbBusy(null);
@@ -385,10 +392,24 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
           <Icon name="terminal" size={18} />
           <span>ADB 工具</span>
         </div>
+        {adb && (!adb.available || !adb.serverOk) ? (
+          <div className="banner warn inner adb-settings-warn">
+            <Icon name="alert" size={16} />
+            <div className="banner-text">
+              <strong>{adb.available ? "ADB 服务未正常运行" : "缺少 ADB 环境"}</strong>
+              <span>
+                {adb.error ||
+                  (adb.available
+                    ? "ADB 服务未能正常启动，可点击下方按钮修复环境。"
+                    : "未找到可用的 adb.exe。点击下方「安装 ADB 环境」会自动下载 Google 官方 platform-tools 并完成配置。")}
+              </span>
+            </div>
+          </div>
+        ) : null}
         <div className="adb-path-box">
           <div className="adb-path-label">当前 adb.exe 路径</div>
           <div className="adb-path-value mono" title={adb?.path ?? ""}>
-            {adb?.path ?? "未找到 — 点击下方“选择 adb.exe”或“下载 platform-tools”"}
+            {adb?.path ?? "未找到 — 点击下方“安装 ADB 环境”自动下载并配置，或手动选择 adb.exe"}
           </div>
           {adbProg ? (
             <div className="dl-progress inline">
@@ -404,6 +425,11 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
               </div>
             </div>
           ) : null}
+          {adbErr ? (
+            <div className="adb-repair-error">
+              <Icon name="alert" size={14} /> 安装失败：{adbErr}
+            </div>
+          ) : null}
         </div>
         <div className="settings-actions-row">
           <button className="btn sm" onClick={autoDetectAdb} disabled={adbBusy !== null}>
@@ -414,15 +440,20 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
             {adbBusy === "pick" ? <span className="spin sm" /> : <Icon name="folder" size={15} />}
             选择 adb.exe…
           </button>
-          <button className="btn sm" onClick={downloadAdb} disabled={adbBusy !== null}>
+          <button
+            className={`btn sm ${adb && !adb.available ? "primary" : ""}`}
+            onClick={downloadAdb}
+            disabled={adbBusy !== null}
+          >
             {adbBusy === "download" ? <span className="spin sm" /> : <Icon name="download" size={15} />}
-            下载 platform-tools
+            {adb && !adb.available ? "安装 ADB 环境" : "修复 / 重装 ADB 环境"}
           </button>
         </div>
         <div className="setting-note">
           <Icon name="info" size={14} />
           探测顺序：设置中保存的路径 → 环境变量 <code>ADB</code> → <code>%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe</code> →
-          应用数据目录 → <code>PATH</code>。下载源为 Google 官方 platform-tools 压缩包，解压到应用本地数据目录。
+          应用数据目录 → <code>PATH</code>。下载源为 Google 官方 platform-tools 压缩包，自动解压到应用本地数据目录并切换 adb 路径；
+          修复时会优先替换旧目录，旧文件被占用时自动使用新解压目录，不需要管理员权限。
         </div>
       </section>
 
@@ -437,7 +468,7 @@ export function SettingsPage({ config, snapshot, meta, notify, refreshAll }: Pro
           </div>
           <div className="about-text">
             <div className="about-title">
-              APK 安装器 <span className="tag accent">v{meta?.version ?? "0.5.0"}</span>
+              APK 安装器 <span className="tag accent">v{meta?.version ?? "0.6.0"}</span>
             </div>
             <div className="about-desc">
               <a
